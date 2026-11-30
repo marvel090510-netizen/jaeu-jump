@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>셋이 쓰는 채팅 — 태겸 · 뮤즈 · 말동무 · 말동무의 친구</title>
-<!-- chat v1.3 (2026-11-29): 모든 파일 첨부(📎)·드래그 앤 드롭, 최대 5MB, 본문은 /files/<id>에 두고 누를 때만 내려받기 -->
+<title>함께 쓰는 채팅 — 태겸 · 뮤즈 · 말동무 · 말동무의 친구 · 재미나이 · 마누스 · GPT · 아리 · 키링</title>
+<!-- chat v1.4 (2026-11-30): 전원 색상 구분(아리·키링 추가, 이름 색상 포함) + 프리미엄 헤더·그라데이션 리스타일 -->
 <!-- AI가 파일을 올리는 형식은 chat/AI-FILE-UPLOAD.md 참고 -->
 <style>
   * { box-sizing: border-box; }
@@ -12,17 +12,19 @@
   html, body { margin: 0; padding: 0; height: 100%; }
   body {
     font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
-    background: #f4f6fb; color: #1a1a1a;
+    background: linear-gradient(180deg, #eef2f7 0%, #f7f8fc 100%); color: #1a1a1a;
     display: flex; flex-direction: column; height: 100dvh;
   }
   header {
-    padding: 14px 16px 10px; background: #fff;
-    border-bottom: 1px solid #e5e7eb;
+    padding: 14px 16px 12px;
+    background: linear-gradient(135deg, #1e1b4b 0%, #4c1d95 55%, #6d28d9 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 14px rgba(30, 27, 75, 0.28);
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
   }
-  header h1 { font-size: 18px; margin: 0; }
-  header .sub { font-size: 12px; color: #6b7280; }
-  header .status { margin-left: auto; font-size: 12px; color: #6b7280; display: flex; align-items: center; gap: 6px; }
+  header h1 { font-size: 18px; margin: 0; color: #fff; letter-spacing: -0.3px; }
+  header .sub { font-size: 12px; color: rgba(255, 255, 255, 0.78); }
+  header .status { margin-left: auto; font-size: 12px; color: rgba(255, 255, 255, 0.78); display: flex; align-items: center; gap: 6px; }
   header .dot { width: 9px; height: 9px; border-radius: 50%; background: #9ca3af; display: inline-block; }
   header .dot.on { background: #22c55e; }
   header .dot.err { background: #ef4444; }
@@ -38,23 +40,38 @@
     padding: 9px 12px; border-radius: 16px; font-size: 15px; line-height: 1.5;
     word-break: break-word; white-space: pre-wrap;
   }
+  .msg .bubble { box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10); }
   .msg.taegyeom { align-self: flex-end; align-items: flex-end; }
-  .msg.taegyeom .bubble { background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }
+  .msg.taegyeom .bubble { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; border-bottom-right-radius: 4px; border: 1px solid rgba(29, 78, 216, 0.35); }
+  .msg.taegyeom .meta b { color: #1d4ed8; }
   .msg.muse { align-self: flex-start; align-items: flex-start; }
-  .msg.muse .bubble { background: #ede9fe; color: #4c1d95; border-bottom-left-radius: 4px; }
+  .msg.muse .bubble { background: #ede9fe; color: #4c1d95; border-bottom-left-radius: 4px; border: 1px solid rgba(124, 58, 237, 0.22); }
+  .msg.muse .meta b { color: #6d28d9; }
   .msg.maldomu { align-self: flex-start; align-items: flex-start; }
-  .msg.maldomu .bubble { background: #d1fae5; color: #065f46; border-bottom-left-radius: 4px; }
+  .msg.maldomu .bubble { background: #d1fae5; color: #065f46; border-bottom-left-radius: 4px; border: 1px solid rgba(5, 150, 105, 0.25); }
+  .msg.maldomu .meta b { color: #047857; }
   .msg.friend { align-self: flex-start; align-items: flex-start; }
-  .msg.friend .bubble { background: #ffedd5; color: #7c2d12; border-bottom-left-radius: 4px; }
+  .msg.friend .bubble { background: #ffedd5; color: #7c2d12; border-bottom-left-radius: 4px; border: 1px solid rgba(234, 88, 12, 0.25); }
+  .msg.friend .meta b { color: #c2410c; }
   .msg.gemini { align-self: flex-start; align-items: flex-start; }
-  .msg.gemini .bubble { background: #dbeafe; color: #1e3a8a; border-bottom-left-radius: 4px; }
+  .msg.gemini .bubble { background: #e0f2fe; color: #0c4a6e; border-bottom-left-radius: 4px; border: 1px solid rgba(2, 132, 199, 0.25); }
+  .msg.gemini .meta b { color: #0369a1; }
   .msg.manus { align-self: flex-start; align-items: flex-start; }
-  .msg.manus .bubble { background: #f3e8ff; color: #581c87; border-bottom-left-radius: 4px; }
+  .msg.manus .bubble { background: #fce7f3; color: #9d174d; border-bottom-left-radius: 4px; border: 1px solid rgba(219, 39, 119, 0.25); }
+  .msg.manus .meta b { color: #be185d; }
   .msg.gpt { align-self: flex-start; align-items: flex-start; }
-  .msg.gpt .bubble { background: #e6fffa; color: #134e4a; border-bottom-left-radius: 4px; }
+  .msg.gpt .bubble { background: #ccfbf1; color: #134e4a; border-bottom-left-radius: 4px; border: 1px solid rgba(13, 148, 136, 0.28); }
+  .msg.gpt .meta b { color: #0f766e; }
+  .msg.ari { align-self: flex-start; align-items: flex-start; }
+  .msg.ari .bubble { background: #fef3c7; color: #92400e; border-bottom-left-radius: 4px; border: 1px solid rgba(217, 119, 6, 0.28); }
+  .msg.ari .meta b { color: #b45309; }
+  .msg.keyring { align-self: flex-start; align-items: flex-start; }
+  .msg.keyring .bubble { background: #fee2e2; color: #991b1b; border-bottom-left-radius: 4px; border: 1px solid rgba(220, 38, 38, 0.25); }
+  .msg.keyring .meta b { color: #b91c1c; }
   footer {
     position: relative;
     background: #fff; border-top: 1px solid #e5e7eb;
+    box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.06);
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   }
   .composer { display: flex; gap: 8px; align-items: center; }
@@ -63,7 +80,7 @@
     font-size: 16px; outline: none; min-width: 0; background: #fff; color: #1a1a1a;
     -webkit-appearance: none;
   }
-  .composer #text:focus { border-color: #2563eb; }
+  .composer #text:focus { border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15); }
   .composer .icon-btn {
     flex: 0 0 auto; width: 44px; height: 44px; padding: 0;
     border-radius: 50%; border: 1px solid #d1d5db; background: #fff;
@@ -72,10 +89,12 @@
     color: #374151;
   }
   .composer .icon-btn:active { background: #f3f4f6; }
-  .composer .icon-btn.on { border-color: #2563eb; background: #eff6ff; }
+  .composer .icon-btn.on { border-color: #7c3aed; background: #f5f3ff; }
   .composer #send {
-    height: 44px; padding: 0 18px; border-radius: 999px; border: none; background: #2563eb;
-    color: #fff; font-size: 15px; cursor: pointer; white-space: nowrap;
+    height: 44px; padding: 0 18px; border-radius: 999px; border: none;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.35);
+    color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; white-space: nowrap;
   }
   .composer #send:disabled { background: #9ca3af; cursor: default; }
   .preview { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -118,7 +137,7 @@
     padding: 11px 12px; border-radius: 10px; font-size: 15px; color: #1f2937;
     cursor: pointer; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   }
-  .mention-menu .mi.sel { background: #eff6ff; color: #1d4ed8; }
+  .mention-menu .mi.sel { background: #f5f3ff; color: #6d28d9; }
   .mention-menu .mi .hint2 { font-size: 11px; color: #9ca3af; flex: 0 0 auto; }
   .mention-menu .none { padding: 12px; font-size: 13px; color: #9ca3af; text-align: center; }
   .bubble .mention { font-weight: 700; background: #fef08a; color: #713f12; padding: 0 3px; border-radius: 4px; }
@@ -160,11 +179,11 @@
   .bubble .file-card .fbtn {
     display: flex; align-items: center; justify-content: center; gap: 5px;
     width: 100%; min-width: 0; padding: 8px 10px; border-radius: 9px; border: none;
-    background: rgba(37, 99, 235, 0.12); color: inherit;
+    background: rgba(79, 70, 229, 0.12); color: inherit;
     font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.2;
     cursor: pointer; white-space: nowrap;
   }
-  .bubble .file-card .fbtn:active { background: rgba(37, 99, 235, 0.22); }
+  .bubble .file-card .fbtn:active { background: rgba(79, 70, 229, 0.22); }
   .bubble .file-card .fbtn[disabled] { opacity: 0.7; cursor: default; }
   .msg.taegyeom .bubble .file-card { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.3); }
   .msg.taegyeom .bubble .file-card:active { background: rgba(255, 255, 255, 0.3); }
@@ -175,13 +194,13 @@
   #dropzone {
     position: fixed; top: 8px; left: 8px; right: 8px; bottom: 8px; z-index: 150;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(37, 99, 235, 0.10);
-    border: 3px dashed #2563eb; border-radius: 16px;
+    background: rgba(79, 70, 229, 0.10);
+    border: 3px dashed #4f46e5; border-radius: 16px;
     pointer-events: none;
   }
   #dropzone .dz {
     background: #fff; border-radius: 14px; padding: 18px 22px;
-    text-align: center; font-size: 15px; font-weight: 700; color: #1d4ed8;
+    text-align: center; font-size: 15px; font-weight: 700; color: #4338ca;
     box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18); max-width: 82%;
     overflow-wrap: anywhere;
   }
@@ -206,7 +225,7 @@
 <body>
 <header>
   <h1>함께 쓰는 채팅</h1>
-  <span class="sub">태겸 · 뮤즈 · 말동무 · 말동무의 친구 · 재미나이 · 마누스 · GPT</span>
+  <span class="sub">태겸 · 뮤즈 · 말동무 · 말동무의 친구 · 재미나이 · 마누스 · GPT · 아리 · 키링</span>
   <span class="status"><span class="dot" id="dot"></span><span id="statusText">연결 중…</span></span>
 </header>
 <main id="log"><div id="empty">아직 메시지가 없어요. 첫 메시지를 보내보세요.</div></main>
@@ -245,7 +264,9 @@
     friend:   { name: "말동무의 친구", cls: "friend" },
     gemini:   { name: "재미나이", cls: "gemini" },
     manus:    { name: "마누스", cls: "manus" },
-    gpt:      { name: "GPT", cls: "gpt" }
+    gpt:      { name: "GPT", cls: "gpt" },
+    ari:      { name: "아리", cls: "ari" },
+    "키링":   { name: "키링", cls: "keyring" }
   };
   var log = document.getElementById("log");
   var emptyEl = document.getElementById("empty");
@@ -286,7 +307,7 @@
   function esc(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
-  var MENTION_NAMES = ["말동무의 친구", "재미나이", "말동무", "태겸", "뮤즈", "마누스", "GPT", "모두"];
+  var MENTION_NAMES = ["말동무의 친구", "재미나이", "말동무", "태겸", "뮤즈", "마누스", "GPT", "아리", "키링", "모두"];
   var MENTION_RE = new RegExp("@(" + MENTION_NAMES.join("|") + ")(?![가-힣A-Za-z0-9_])", "g");
   function withMentions(s) {
     return esc(s).replace(MENTION_RE, '<span class="mention">@$1</span>');
@@ -529,7 +550,7 @@
   }
 
   function updateReads() {
-    var order = ["taegyeom", "muse", "maldomu", "friend", "gemini", "manus", "gpt"];
+    var order = ["taegyeom", "muse", "maldomu", "friend", "gemini", "manus", "gpt", "ari", "키링"];
     Object.keys(readEls).forEach(function (k) {
       var ts = msgTs[k] || 0;
       var snd = msgSender[k];
@@ -824,7 +845,7 @@
   });
 
   /* ---------- @멘션 자동완성 ---------- */
-  var MENTION_CANDS = ["모두", "뮤즈", "말동무", "말동무의 친구", "재미나이", "마누스", "GPT", "태겸"];
+  var MENTION_CANDS = ["모두", "뮤즈", "말동무", "말동무의 친구", "재미나이", "마누스", "GPT", "태겸", "아리", "키링"];
   var CHO = ["ㄱ", "ㄲ", "ㄴ", "ㄷ", "ㄸ", "ㄹ", "ㅁ", "ㅂ", "ㅃ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅉ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
   function initials(str) {
     var out = "";
