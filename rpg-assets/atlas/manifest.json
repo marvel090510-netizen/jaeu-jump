@@ -1,0 +1,849 @@
+{
+ "frame_size": 128,
+ "pivot": {
+  "x": "center",
+  "y": "bottom(122px)"
+ },
+ "note": "row=action, col=frame, 좌상단부터. 프레임 간 여백 0. 투명 배경.",
+ "characters": {
+  "hero": {
+   "file": "atlas/hero.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 15,
+   "size": [
+    768,
+    1920
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 6,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 5,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "up",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "up",
+     "anim": "walk",
+     "frames": 6,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "up",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "up",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "up",
+     "anim": "death",
+     "frames": 5,
+     "fps": 9
+    },
+    {
+     "row": 10,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 7
+    },
+    {
+     "row": 11,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 6,
+     "fps": 11
+    },
+    {
+     "row": 12,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 13,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 14,
+     "dir": "side",
+     "anim": "death",
+     "frames": 5,
+     "fps": 9
+    }
+   ]
+  },
+  "k_shield_azure": {
+   "file": "atlas/k_shield_azure.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_shield_carmine": {
+   "file": "atlas/k_shield_carmine.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_spear_carmine": {
+   "file": "atlas/k_spear_carmine.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_spear_azure": {
+   "file": "atlas/k_spear_azure.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_sword_carmine": {
+   "file": "atlas/k_sword_carmine.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_sword_azure": {
+   "file": "atlas/k_sword_azure.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_bow_azure": {
+   "file": "atlas/k_bow_azure.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "k_bow_carmine": {
+   "file": "atlas/k_bow_carmine.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 10,
+   "size": [
+    512,
+    1280
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "down",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "down",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 2,
+     "dir": "down",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 3,
+     "dir": "down",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 4,
+     "dir": "down",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    },
+    {
+     "row": 5,
+     "dir": "side",
+     "anim": "idle",
+     "frames": 3,
+     "fps": 7
+    },
+    {
+     "row": 6,
+     "dir": "side",
+     "anim": "walk",
+     "frames": 4,
+     "fps": 11
+    },
+    {
+     "row": 7,
+     "dir": "side",
+     "anim": "attack",
+     "frames": 4,
+     "fps": 13
+    },
+    {
+     "row": 8,
+     "dir": "side",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 12
+    },
+    {
+     "row": 9,
+     "dir": "side",
+     "anim": "death",
+     "frames": 2,
+     "fps": 9
+    }
+   ]
+  },
+  "king_azure": {
+   "file": "atlas/king_azure.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 3,
+   "size": [
+    512,
+    384
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "greet",
+     "frames": 3,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "special",
+     "frames": 1,
+     "fps": 8
+    }
+   ]
+  },
+  "king_carmine": {
+   "file": "atlas/king_carmine.webp",
+   "frame": 128,
+   "cols": 4,
+   "rows": 3,
+   "size": [
+    512,
+    384
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 7
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "greet",
+     "frames": 3,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "special",
+     "frames": 1,
+     "fps": 8
+    }
+   ]
+  }
+ }
+}
