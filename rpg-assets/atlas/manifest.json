@@ -844,6 +844,420 @@
      "fps": 8
     }
    ]
+  },
+  "boss_morga": {
+   "file": "atlas/boss_morga.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
+  },
+  "boss_abyss": {
+   "file": "atlas/boss_abyss.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
+  },
+  "boss_sand_giant": {
+   "file": "atlas/boss_sand_giant.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
+  },
+  "boss_mummy_pharaoh": {
+   "file": "atlas/boss_mummy_pharaoh.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
+  },
+  "boss_sand_scorpion": {
+   "file": "atlas/boss_sand_scorpion.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
+  },
+  "boss_sphinx": {
+   "file": "atlas/boss_sphinx.webp",
+   "frame": 128,
+   "cols": 6,
+   "rows": 8,
+   "size": [
+    768,
+    1024
+   ],
+   "layout": [
+    {
+     "row": 0,
+     "dir": "front",
+     "anim": "idle",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 1,
+     "dir": "front",
+     "anim": "move",
+     "frames": 4,
+     "fps": 8
+    },
+    {
+     "row": 2,
+     "dir": "front",
+     "anim": "attack1",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 3,
+     "dir": "front",
+     "anim": "attack2",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 4,
+     "dir": "front",
+     "anim": "attack3",
+     "frames": 4,
+     "fps": 10
+    },
+    {
+     "row": 5,
+     "dir": "front",
+     "anim": "hit",
+     "frames": 2,
+     "fps": 10
+    },
+    {
+     "row": 6,
+     "dir": "front",
+     "anim": "phase",
+     "frames": 4,
+     "fps": 6
+    },
+    {
+     "row": 7,
+     "dir": "front",
+     "anim": "death",
+     "frames": 6,
+     "fps": 8
+    }
+   ],
+   "class": "boss"
   }
  }
 }
