@@ -30,6 +30,7 @@ export class AudioEngine {
     this._musicNodes = [];
     this._timers = [];
     this._lastPlay = {};
+    this.muted = false;
   }
 
   async init() {
@@ -39,7 +40,7 @@ export class AudioEngine {
     const ctx = new AC();
     this.ctx = ctx;
 
-    this.master = ctx.createGain(); this.master.gain.value = 0.85;
+    this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.85;
     this.comp = ctx.createDynamicsCompressor();
     this.comp.threshold.value = -16; this.comp.knee.value = 22; this.comp.ratio.value = 3.2;
     this.comp.attack.value = 0.004; this.comp.release.value = 0.22;
@@ -227,6 +228,20 @@ export class AudioEngine {
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 620;
       const g = ctx.createGain(); env(g, 0.004, 0.1, 0.16);
       n.connect(lp); lp.connect(g); g.connect(out); n.start(t); n.stop(t + 0.2);
+    } else if (name === 'guard') {
+      /* 방패로 막는 금속성 타격 */
+      const n = ctx.createBufferSource(); n.buffer = this._noiseBuf(1);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 5.5;
+      bp.frequency.setValueAtTime(2600, t);
+      bp.frequency.exponentialRampToValueAtTime(900, t + 0.18);
+      const g = ctx.createGain(); env(g, 0.003, 0.22, 0.6);
+      n.connect(bp); bp.connect(g); g.connect(out); n.start(t); n.stop(t + 0.4);
+      const o = ctx.createOscillator(); o.type = 'triangle';
+      o.frequency.setValueAtTime(320, t);
+      o.frequency.exponentialRampToValueAtTime(120, t + 0.14);
+      const og = ctx.createGain(); env(og, 0.004, 0.16, 0.4);
+      o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.3);
+      this._sendToReverb(g, 0.35);
     } else if (name === 'roar2') {
       const o = ctx.createOscillator(); o.type = 'sawtooth';
       o.frequency.setValueAtTime(120, t);
@@ -237,6 +252,17 @@ export class AudioEngine {
       this._sendToReverb(g, 0.7);
     }
   }
+
+  /* ── mute ──────────────────────────────────────────────────────── */
+  setMuted(on) {
+    this.muted = !!on;
+    if (!this.ctx) return this.muted;
+    this.master.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.master.gain.setTargetAtTime(this.muted ? 0.0 : 0.85, this.ctx.currentTime, 0.06);
+    return this.muted;
+  }
+
+  toggleMute() { return this.setMuted(!this.muted); }
 
   /* ── music ─────────────────────────────────────────────────────── */
   setMusic(mode) {

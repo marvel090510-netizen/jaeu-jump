@@ -18,6 +18,34 @@ const MOB_DEFS = {
   bear: { file: 'ArmoredBearWarrior_rigged.glb', name: '갑주 곰', hp: 240, speed: 1.6, dmg: 33, scale: 1.15, runes: 130 }
 };
 
+/* ── 성문 수문장(midboss_optimized) 전용 8클립 ─────────────────────
+   Idle / Walk / Charge / HeavySlash / Slam / Roar / Hit / Death
+   각 클립의 텔레그래프·타격 프레임(30fps 기준)에 맞춰 windup/active를 잡았다. */
+const GATE_CLIPS = ['Idle', 'Walk', 'Charge', 'HeavySlash', 'Slam', 'Roar', 'Hit', 'Death'];
+
+const BONE_ALIAS = {
+  hips: ['hips', 'Hips'],
+  spine: ['spine', 'Spine'],
+  chest: ['chest', 'Spine2', 'Spine1'],
+  neck: ['neck', 'Neck'],
+  head: ['head', 'Head'],
+  'hand.L': ['hand.L', 'LeftHand'],
+  'hand.R': ['hand.R', 'RightHand'],
+  'forearm.L': ['forearm.L', 'LeftForeArm'],
+  'forearm.R': ['forearm.R', 'RightForeArm'],
+  'upper_arm.L': ['upper_arm.L', 'LeftArm'],
+  'upper_arm.R': ['upper_arm.R', 'RightArm'],
+  'shoulder.L': ['shoulder.L', 'LeftShoulder'],
+  foot: ['foot.L', 'LeftFoot']
+};
+
+/* 방패 강타(HeavySlash 22f 타격) / 지면 강타(Slam 25f) / 방패 돌진(Charge 루프) */
+const GATE_PATTERNS = {
+  gateBash: { id: 'gatebash', clip: 'heavy', windup: 0.62, active: 0.16, recover: 0.40, range: 3.3, arc: 1.75, dmg: 1.0, tele: 3.2 },
+  gateSlam: { id: 'gateslam', clip: 'slam', windup: 0.78, active: 0.18, recover: 0.34, range: 3.7, arc: 3.4, dmg: 1.35, aoe: 4.3, tele: 4.4 },
+  gateCharge: { id: 'gatecharge', clip: 'charge', windup: 0.58, active: 0.62, recover: 0.70, range: 3.0, arc: 1.8, dmg: 1.15, dash: 13, tele: 2.8 }
+};
+
 const PATTERNS = {
   mobSlash: { id: 'slash', windup: 0.52, active: 0.16, recover: 0.62, range: 2.9, arc: 1.35, dmg: 1.0, tele: 2.3 },
   bossSweep: { id: 'sweep', windup: 0.72, active: 0.2, recover: 0.95, range: 4.6, arc: 2.0, dmg: 1.0, tele: 3.6 },
@@ -72,6 +100,10 @@ export class Enemy {
     this.baseEmissive = [];
     this.lastDamageAt = 0;
     this.riposteUntil = 0;
+
+    /* 8클립 수문장 (midboss_optimized.glb) */
+    this.gate = !!def.gateClips;
+    this.atk = null;
   }
 
   async load() {
@@ -90,31 +122,67 @@ export class Enemy {
         }
       }
     });
-    const targetH = this.kind === 'boss' ? 5.2 : this.kind === 'midboss' ? 3.25 : (this.def.height || 2.0);
-    this.norm = normalizeModel(model, targetH);
+    if (this.def.rawScale) {
+      // 원본 스케일 그대로 쓰는 모델(예: midboss_optimized.glb — 발바닥 y=0, 정면 +Z)
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const rawH = Math.max(0.2, box.max.y - Math.min(0, box.min.y));
+      model.scale.setScalar(this.def.rawScale);
+      model.position.y = -Math.min(0, box.min.y) * this.def.rawScale;
+      this.norm = { scale: this.def.rawScale, baseY: model.position.y, height: rawH * this.def.rawScale, rawHeight: rawH };
+    } else {
+      const targetH = this.kind === 'boss' ? 5.2 : this.kind === 'midboss' ? 3.25 : (this.def.height || 2.0);
+      this.norm = normalizeModel(model, targetH);
+    }
     this.model = model;
     this.root.add(model);
 
     this.mixer = new THREE.AnimationMixer(model);
     const clips = gltf.animations || [];
     const find = n => clips.find(c => c.name.toLowerCase().indexOf(n) >= 0);
-    this.clips = {
-      idle: find('idle') || clips[0],
-      walk: find('walk') || clips[0],
-      attack: find('attack') || clips[0],
-      roar: find('roar') || clips[0]
-    };
     const A = this.actions = {};
-    A.idle = this.mixer.clipAction(this.clips.idle); A.idle.play(); A.idle.setEffectiveWeight(1);
-    A.walk = this.mixer.clipAction(this.clips.walk); A.walk.play(); A.walk.setEffectiveWeight(0);
-    A.attack = this.mixer.clipAction(this.clips.attack); A.attack.setLoop(THREE.LoopOnce, 1);
-    A.attack.clampWhenFinished = true; A.attack.setEffectiveWeight(0);
-    A.roar = this.mixer.clipAction(this.clips.roar); A.roar.setLoop(THREE.LoopOnce, 1);
-    A.roar.clampWhenFinished = true; A.roar.setEffectiveWeight(0);
+
+    if (this.gate) {
+      const exact = n => clips.find(c => c.name === n) || clips.find(c => c.name.toLowerCase() === n.toLowerCase());
+      this.clips8 = {};
+      GATE_CLIPS.forEach(n => { this.clips8[n] = exact(n) || null; });
+      this.clips = { idle: this.clips8.Idle || clips[0], walk: this.clips8.Walk || clips[0], roar: this.clips8.Roar || clips[0] };
+      A.idle = this.mixer.clipAction(this.clips.idle);
+      A.idle.setLoop(THREE.LoopRepeat, Infinity); A.idle.play(); A.idle.setEffectiveWeight(1);
+      A.walk = this.mixer.clipAction(this.clips.walk);
+      A.walk.setLoop(THREE.LoopRepeat, Infinity); A.walk.play(); A.walk.setEffectiveWeight(0);
+      A.heavy = this.clips8.HeavySlash ? this.mixer.clipAction(this.clips8.HeavySlash) : A.idle;
+      A.slam = this.clips8.Slam ? this.mixer.clipAction(this.clips8.Slam) : A.idle;
+      A.charge = this.clips8.Charge ? this.mixer.clipAction(this.clips8.Charge) : A.idle;
+      A.roar = this.clips8.Roar ? this.mixer.clipAction(this.clips8.Roar) : A.idle;
+      A.hit = this.clips8.Hit ? this.mixer.clipAction(this.clips8.Hit) : null;
+      A.death = this.clips8.Death ? this.mixer.clipAction(this.clips8.Death) : null;
+      for (const k of ['heavy', 'slam', 'roar', 'hit', 'death']) {
+        const a = A[k];
+        if (!a || a === A.idle) continue;
+        a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.setEffectiveWeight(0);
+      }
+      if (A.charge && A.charge !== A.idle) { A.charge.setLoop(THREE.LoopRepeat, Infinity); A.charge.setEffectiveWeight(0); }
+    } else {
+      this.clips = {
+        idle: find('idle') || clips[0],
+        walk: find('walk') || clips[0],
+        attack: find('attack') || clips[0],
+        roar: find('roar') || clips[0]
+      };
+      A.idle = this.mixer.clipAction(this.clips.idle); A.idle.play(); A.idle.setEffectiveWeight(1);
+      A.walk = this.mixer.clipAction(this.clips.walk); A.walk.play(); A.walk.setEffectiveWeight(0);
+      A.attack = this.mixer.clipAction(this.clips.attack); A.attack.setLoop(THREE.LoopOnce, 1);
+      A.attack.clampWhenFinished = true; A.attack.setEffectiveWeight(0);
+      A.roar = this.mixer.clipAction(this.clips.roar); A.roar.setLoop(THREE.LoopOnce, 1);
+      A.roar.clampWhenFinished = true; A.roar.setEffectiveWeight(0);
+    }
 
     this.bones = {};
     for (const n of ['hand.L', 'hand.R', 'upper_arm.L', 'chest', 'head', 'root', 'hips']) {
-      const b = model.getObjectByName(n);
+      const names = BONE_ALIAS[n] || [n];
+      let b = null;
+      for (const cand of names) { b = model.getObjectByName(cand); if (b) break; }
       if (b) this.bones[n] = b;
     }
     // windup glow
@@ -128,7 +196,15 @@ export class Enemy {
   }
 
   get height() {
+    if (this.norm && this.norm.height) return this.norm.height;
     return (this.kind === 'boss' ? 3.6 : this.kind === 'midboss' ? 2.9 : 1.85) * 1;
+  }
+
+  /* 진행 중인 공격 액션 정지 (8클립/4클립 공용) */
+  _stopAtk() {
+    if (this.atk) this.atk.setEffectiveWeight(0);
+    if (this.actions.attack) this.actions.attack.setEffectiveWeight(0);
+    if (this.actions.charge && this.actions.charge !== this.actions.idle) this.actions.charge.setEffectiveWeight(0);
   }
 
   /* ── damage ────────────────────────────────────────────────────── */
@@ -161,6 +237,14 @@ export class Enemy {
     this.staggerT = dur || (this.kind === 'mob' ? 0.85 : 1.9);
     this.pattern = null;
     this.riposteUntil = 0;
+    this._stopAtk();
+    if (this.gate && this.actions.hit) {
+      this.actions.hit.reset();
+      this.actions.hit.setEffectiveTimeScale(1);
+      this.actions.hit.setEffectiveWeight(1);
+      this.actions.hit.play();
+      this.staggerT = Math.max(this.staggerT, this.actions.hit.getClip().duration + 0.15);
+    }
     this.game.audio.play('bossStagger', { vol: this.kind === 'mob' ? 0.3 : 0.7, rate: 1.05 });
     if (this.teleObj) { this.teleObj.life = 0; this.teleObj = null; }
   }
@@ -169,6 +253,13 @@ export class Enemy {
     this.alive = false;
     this.state = 'dead';
     this.deathT = 0;
+    this._stopAtk();
+    if (this.gate && this.actions.death) {
+      this.actions.death.reset();
+      this.actions.death.setEffectiveTimeScale(this.phase === 2 ? 0.9 : 1);
+      this.actions.death.setEffectiveWeight(1);
+      this.actions.death.play();
+    }
     this.game.audio.play(this.kind === 'mob' ? 'bossDeath' : 'bossDeath',
       { vol: 0.85, rate: this.kind === 'mob' ? 1.25 : 0.85 });
     this.game.vfx.souls(this.pos.clone().setY(this.pos.y + 1.2), 0xc9a961, this.kind === 'mob' ? 20 : 40);
@@ -224,7 +315,11 @@ export class Enemy {
       case 'active': this.updateActive(dt, player, dist); break;
       case 'recover': this.updateRecover(dt, player, dist); break;
       case 'stagger':
-        if (this.stateT >= this.staggerT) { this.state = 'recover'; this.stateT = 0; this.cooldown = 0.3; }
+        if (this.stateT >= this.staggerT) {
+          if (this.gate && this.actions.hit) this.actions.hit.fadeOut(0.14);
+          this.pattern = null;
+          this.state = 'chase'; this.stateT = 0; this.cooldown = 0.35;
+        }
         break;
       case 'roar': this.updateRoar(dt, player); break;
     }
@@ -323,6 +418,13 @@ export class Enemy {
     let p;
     if (!boss) {
       p = PATTERNS.mobSlash;
+    } else if (this.gate) {
+      /* 성문 수문장: 큰 선딜 방패 강타 · 방패 돌진 · 지면 강타 */
+      const pool = dist > 7
+        ? ['gateCharge', 'gateCharge', 'gateSlam']
+        : ['gateBash', 'gateBash', 'gateSlam', 'gateCharge'];
+      if (this.phase === 2) pool.push('gateBash', 'gateCharge');
+      p = GATE_PATTERNS[pool[(Math.random() * pool.length) | 0]];
     } else {
       const pool = dist > 6
         ? ['bossCharge', 'bossCharge', 'bossSlam']
@@ -344,12 +446,32 @@ export class Enemy {
     this.patternHit = false;
     this.chainLeft = p.chain ? (p.chain - 1) : 0;
     const spd = this.phase === 2 ? 1.25 : 1;
-    this.animSpeed = (p.windup + p.active + p.recover) / ((this.clips.attack ? this.clips.attack.duration : 1.3)) * spd;
-    this.animSpeed = Math.max(0.55, Math.min(2.2, this.animSpeed));
-    this.actions.attack.reset();
-    this.actions.attack.setEffectiveTimeScale(this.animSpeed);
-    this.actions.attack.setEffectiveWeight(1);
-    this.actions.attack.play();
+    if (this.gate) {
+      /* 클립 길이를 패턴 전체 길이에 맞춰 재생 → 클립의 타격 프레임과 판정이 일치 */
+      const actName = p.clip || 'heavy';
+      const act = this.actions[actName] || this.actions.heavy;
+      this.atk = act;
+      const clipDur = (act && act.getClip) ? act.getClip().duration : 1.2;
+      const total = p.windup + p.active + p.recover;
+      this.animSpeed = Math.max(0.6, Math.min(1.6, (clipDur / total) * spd));
+      for (const k of ['heavy', 'slam', 'charge']) {
+        const a = this.actions[k];
+        if (a && a !== this.actions.idle && a !== act) a.setEffectiveWeight(0);
+      }
+      act.reset();
+      act.setEffectiveTimeScale(this.animSpeed);
+      act.setEffectiveWeight(1);
+      act.play();
+      if (p.clip === 'charge') act.setLoop(THREE.LoopRepeat, Infinity);
+    } else {
+      this.atk = this.actions.attack;
+      this.animSpeed = (p.windup + p.active + p.recover) / ((this.clips.attack ? this.clips.attack.duration : 1.3)) * spd;
+      this.animSpeed = Math.max(0.55, Math.min(2.2, this.animSpeed));
+      this.actions.attack.reset();
+      this.actions.attack.setEffectiveTimeScale(this.animSpeed);
+      this.actions.attack.setEffectiveWeight(1);
+      this.actions.attack.play();
+    }
 
     // telegraph
     if (p.tele) {
@@ -422,9 +544,10 @@ export class Enemy {
 
   updateRecover(dt, player, dist) {
     const p = this.pattern;
+    if (!p) { this.state = 'chase'; this.stateT = 0; return; }
     this.vel.multiplyScalar(1 - Math.min(1, 8 * dt));
     if (this.stateT >= p.recover) {
-      this.actions.attack.setEffectiveWeight(0);
+      this._stopAtk();
       if (this.chainLeft > 0) {
         this.chainLeft--;
         const chainP = Object.assign({}, p, { windup: 0.34, recover: p.recover * 0.8, chain: 0 });
@@ -490,7 +613,7 @@ export class Enemy {
       if (facing > -0.15) {
         player.onParry(this);
         this.patternHit = true;
-        this.actions.attack.setEffectiveWeight(0);
+        this._stopAtk();
         return;
       }
     }
@@ -525,6 +648,7 @@ export class Enemy {
     this.state = 'roar';
     this.stateT = 0;
     this.phase = 2;
+    this._stopAtk();
     this.actions.roar.reset();
     this.actions.roar.setEffectiveWeight(1);
     this.actions.roar.setEffectiveTimeScale(1);
@@ -552,6 +676,25 @@ export class Enemy {
 
   updateDeath(dt) {
     this.deathT += dt;
+    if (this.gate && this.actions.death) {
+      // 사망 클립(무릎 → 붕괴) 재생 후 서서히 사라진다
+      if (this.deathT < 1.7) {
+        this.mixer.update(dt);
+        this.root.position.copy(this.pos);
+        this.root.rotation.y = this.yaw;
+        return;
+      }
+      const f = Math.min(1, (this.deathT - 1.7) / 1.3);
+      for (const m of this.matList) {
+        m.transparent = true;
+        m.opacity = 1 - f;
+        m.depthWrite = f < 0.5;
+      }
+      this.root.position.y = this.pos.y - f * 0.4;
+      this.mixer.update(dt * 0.4);
+      if (f >= 1) { this.root.visible = false; this.removed = true; }
+      return;
+    }
     const k = Math.min(1, this.deathT / 1.1);
     const s = this.scale;
     this.model.rotation.x = -k * Math.PI * 0.48;

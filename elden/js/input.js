@@ -7,7 +7,8 @@ export class Input {
     this.game = game;
     this.keys = {};
     this.move = { x: 0, y: 0 };
-    this.press = { light: false, heavy: false, roll: false, flask: false, lock: false, parry: false, ash: false, grace: false };
+    this.press = { light: false, heavy: false, roll: false, flask: false, lock: false, parry: false, ash: false, grace: false, inventory: false, mute: false, weapon1: false, weapon2: false, weapon3: false };
+    this.hold = { guard: false };
     this.cam = { dx: 0, dy: 0, wheel: 0 };
     this.sprint = false;
     this.locked = false;
@@ -33,15 +34,22 @@ export class Input {
       if (k === 'KeyE') this.press.ash = true;
       if (k === 'KeyF') this.press.parry = true;
       if (k === 'KeyG') this.press.grace = true;
+      if (k === 'KeyC') this.hold.guard = true;
+      if (k === 'KeyI') { if (this.game.state === 'menu') this.game.closePanels(); else this.press.inventory = true; }
+      if (k === 'KeyM') this.press.mute = true;
+      if (k === 'Digit1') this.press.weapon1 = true;
+      if (k === 'Digit2') this.press.weapon2 = true;
+      if (k === 'Digit3') this.press.weapon3 = true;
       if (k === 'ShiftLeft' || k === 'ShiftRight') this.sprint = true;
-      if (k === 'Escape') { if (this.game.state === 'menu') this.game.closeGraceMenu(); else this.togglePauseGame(); }
+      if (k === 'Escape') { if (this.game.state === 'menu') this.game.closePanels(); else this.togglePauseGame(); }
       if (k === 'KeyP') this.game.debugToggle && this.game.debugToggle();
     });
     addEventListener('keyup', e => {
       this.keys[e.code] = false;
+      if (e.code === 'KeyC') this.hold.guard = false;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.sprint = false;
     });
-    addEventListener('blur', () => { this.keys = {}; this.sprint = false; this.stick.active = false; this.stick.x = this.stick.y = 0; });
+    addEventListener('blur', () => { this.keys = {}; this.sprint = false; this.stick.active = false; this.stick.x = this.stick.y = 0; this.hold.guard = false; });
 
     c.addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('contextmenu', e => { if (this.game.state === 'play') e.preventDefault(); }, { passive: false });
@@ -169,9 +177,16 @@ export class Input {
         if (act === 'parry') this.press.parry = true;
         if (act === 'ash') this.press.ash = true;
         if (act === 'grace') this.press.grace = true;
+        if (act === 'guard') this.hold.guard = true;
+        if (act === 'bag') this.press.inventory = true;
+        if (act === 'mute') this.press.mute = true;
         e.preventDefault(); e.stopPropagation();
       };
-      const up = e => { btn.classList.remove('hit'); e.preventDefault(); e.stopPropagation(); };
+      const up = e => {
+        btn.classList.remove('hit');
+        if (act === 'guard') this.hold.guard = false;
+        e.preventDefault(); e.stopPropagation();
+      };
       btn.addEventListener('touchstart', down, { passive: false });
       btn.addEventListener('touchend', up, { passive: false });
       btn.addEventListener('mousedown', down);
@@ -201,6 +216,7 @@ export class Input {
   clearPress() {
     const p = this.press;
     p.light = p.heavy = p.roll = p.flask = p.lock = p.parry = p.ash = p.grace = false;
+    p.inventory = p.mute = p.weapon1 = p.weapon2 = p.weapon3 = false;
   }
 
   togglePauseGame() { this.game.togglePause(); }

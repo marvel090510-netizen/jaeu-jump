@@ -11,6 +11,7 @@ import { VFX } from './vfx.js';
 import { AudioEngine } from './audio.js';
 import { UI } from './ui.js';
 import { Input } from './input.js';
+import { WEAPONS, ITEMS, ENCHANTS } from './gear.js';
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -54,6 +55,14 @@ class CameraRig {
     this._look = new THREE.Vector3();
     this.mode = 'follow';
     this.orbitA = 0;
+    this.zoom = 1;
+    this.zoomTarget = 1;
+  }
+
+  /* 보스 막타 연출용 줌인 */
+  zoomPunch(k, dur) {
+    this.zoomTarget = k;
+    this._zoomHold = dur || 1.2;
   }
 
   shake(amp, dur) {
@@ -111,6 +120,11 @@ class CameraRig {
     this.yaw += dy * Math.min(1, 16 * dt);
     this.pitch += (this.tPitch - this.pitch) * Math.min(1, 14 * dt);
     this.dist += (this.tDist - this.dist) * Math.min(1, 8 * dt);
+    if (this._zoomHold > 0) {
+      this._zoomHold -= dt;
+      if (this._zoomHold <= 0) this.zoomTarget = 1;
+    }
+    this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, 3.4 * dt);
 
     const pivot = this._pivot.copy(player.pos);
     pivot.y += 1.5;
@@ -124,14 +138,15 @@ class CameraRig {
 
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const dir = this._dir.set(Math.sin(this.yaw) * cp, -sp, Math.cos(this.yaw) * cp);
-    const desired = this._desired.copy(pivot).addScaledVector(dir, -this.dist);
+    const effDist = this.dist * this.zoom;
+    const desired = this._desired.copy(pivot).addScaledVector(dir, -effDist);
 
     // wall / terrain collision (벽 안으로 파고들면 추가로 당긴다)
     if (this.world) {
       let t = this.world.raySafeT(pivot.x, pivot.y, pivot.z, desired.x, desired.y, desired.z);
       t = Math.max(0.16, t);
       for (let k = 0; k < 7; k++) {
-        const d2 = this.dist * t;
+        const d2 = effDist * t;
         _camDesired.copy(pivot).addScaledVector(dir, -d2);
         const gy = this.world.ground(_camDesired.x, _camDesired.z, _camDesired.y + 0.5);
         const inside = this.world.isBlocked(_camDesired.x, _camDesired.z, _camDesired.y - 1.5) ||
@@ -139,7 +154,7 @@ class CameraRig {
         if (!inside) break;
         t *= 0.7;
       }
-      desired.copy(pivot).addScaledVector(dir, -(this.dist * t));
+      desired.copy(pivot).addScaledVector(dir, -(effDist * t));
     }
 
     // shake
@@ -198,6 +213,14 @@ class Game {
     this.graceLit = new Set();
     this.lastGrace = null;
     this.bossEngaged = false;
+
+    /* ── 2차 시스템: 소지품 · 무기 · 드랍 · 안개 문 ── */
+    this.inv = { items: {}, weapons: { straight: true, great: false, twin: false } };
+    this.pickups = [];
+    this.chests = [];
+    this.fogGates = [];
+    this.northVeil = null;
+    this.menuMode = null;
   }
 
   async boot() {
@@ -207,7 +230,9 @@ class Game {
     const canvas = document.getElementById('c');
     const renderer = new THREE.WebGLRenderer({
       canvas, antialias: !this.isMobile, powerPreference: 'high-performance', alpha: false,
-      stencil: false, depth: true
+      stencil: false, depth: true,
+      // QA/스크린샷용 (?cap=1): 캡처 시 드로잉 버퍼를 유지한다
+      preserveDrawingBuffer: /[?&]cap=1/.test(location.search)
     });
     const dprCap = this.lowSpec ? 1.0 : (this.isMobile ? 1.25 : 1.5);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
@@ -219,6 +244,19 @@ class Game {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = true;
     this.renderer = renderer;
+
+    /* WebGL 컨텍스트 손실(저사양 기기 메모리 부족 등) 복구:
+       - lost: 기본 동작을 막고 안내를 띄운다(브라우저가 복구를 시도한다)
+       - restored: 후처리 렌더 타겟이 깨지므로 새로 시작한다 */
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      if (this.ui) this.ui.toast('그래픽 장치를 다시 잡는 중…', 3000);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      setTimeout(() => location.reload(), 900);
+    });
 
     const scene = new THREE.Scene();
     this.scene = scene;
@@ -424,6 +462,10 @@ class Game {
     this.player.maxHp = c.hp; this.player.hp = c.hp;
     this.player.maxStamina = c.stamina; this.player.stamina = c.stamina;
     this.player.atkMul = c.atk;
+    const startWeapon = c.weapon || 'straight';
+    this.inv.weapons[startWeapon] = true;
+    this.player.setWeapon(startWeapon);
+    this.ui.setWeapon(this.player.weapon);
     this.ui.setVitals(this.player.hp, this.player.maxHp, this.player.stamina, this.player.maxStamina);
   }
 
@@ -468,11 +510,82 @@ class Game {
 
     this.spawnEnemies();
     this._spawnGraceFX();
-    // 후반 구역(대성당)은 백그라운드로
-    if (this.world.deferredIds && this.world.deferredIds.length) {
-      setTimeout(() => {
-        this.world.loadDeferred(this.world.deferredIds, (id) => this.onRegionLoaded(id));
-      }, 2200);
+    this._setupVeils();
+    this._spawnChests();
+    this.ui.setWeapon(this.player.weapon);
+    this.ui.setEnchant(null);
+    this.ui.guardIndicator(false);
+  }
+
+  /* 후반 구역(대성당) 백그라운드 스트리밍 — 몹 로드가 끝난 뒤에 시작해
+     GPU 메모리 피크를 피한다. */
+  _beginStreaming() {
+    if (this._streaming || !this.world.deferredIds || !this.world.deferredIds.length) return;
+    this._streaming = true;
+    this.ui.toast('북쪽 대성당을 불러오는 중…', 2400);
+    setTimeout(() => {
+      this.world.loadDeferred(this.world.deferredIds, (id) => this.onRegionLoaded(id));
+    }, 900);
+  }
+
+  /* ── 안개 문 · 결계 ────────────────────────────────────────────── */
+  _setupVeils() {
+    const W = this.world;
+    // 1) 북문(z=-60) 너머 대성당: 스트리밍 완료까지 통행 차단
+    if (W.deferredIds && W.deferredIds.indexOf('region03') >= 0 && !W.regionReady.region03) {
+      const v = W.addVeil({
+        id: 'north_gate', x: 0, z: -57.5, width: 7.6, height: 8.6,
+        y0: W.top(0, -57.5) - 0.2, color: 0xffe2a6, opacity: 0.7, blocking: true
+      });
+      this.northVeil = v;
+    }
+    // 2) 1구역 아레나 보스 앞 황금 안개 문
+    const a = W.arenaBoss;
+    if (a) {
+      const z = a.center.z + a.radius + 1.2;
+      const v = W.addVeil({
+        id: 'fog_arena', x: 0, z, width: Math.min(13, a.radius * 1.2), height: 7.6,
+        y0: W.top(0, z) - 0.1, color: 0xffd07a, opacity: 0.46, blocking: false
+      });
+      this.fogGates.push({ id: 'fog_arena', veil: v, z, boss: this.boss, triggered: false });
+    }
+  }
+
+  _setupFinalFog() {
+    const lm = this.world.landmarks && this.world.landmarks.ARENA03;
+    if (!lm || this.fogGates.some(g => g.id === 'fog_final')) return;
+    const z = lm.z + 10.6;
+    const v = this.world.addVeil({
+      id: 'fog_final', x: 0, z, width: 13, height: 8.4,
+      y0: this.world.ground(0, z, lm.y + 2.5) - 0.1, color: 0xffcf82, opacity: 0.5, blocking: false
+    });
+    this.fogGates.push({ id: 'fog_final', veil: v, z, boss: this.finalBoss, triggered: false });
+  }
+
+  updateFogGates(dt) {
+    const p = this.player;
+    for (const g of this.fogGates) {
+      if (g.cleared) continue;
+      const near = Math.abs(p.pos.z - g.z) < 1.3 && Math.abs(p.pos.x - g.veil.x) < g.veil.halfW;
+      if (!g.triggered && near) {
+        g.triggered = true;
+        g.veil.blocking = true;   // 지나간 뒤에는 돌아갈 수 없다
+        this.ui.banner('황금 안개를 지났다', 'FOG GATE', 'grace', 2000);
+        this.ui.killFlash(true);
+        this.cameraRig.fovPunch(5);
+        this.cameraRig.shake(0.3, 0.35);
+        this.audio.play('grace', { vol: 0.5, rate: 0.8 });
+        this.audio.setMusic('boss');
+        this.vfx.ring(p.pos.clone().setY(p.pos.y + 0.05), 0.6, 9, 0.9, 0xffd48a, 0.8);
+        this.vfx.souls(p.pos.clone().setY(p.pos.y + 1), 0xffd9a0, 34);
+        const b = g.boss || (g.id === 'fog_final' ? this.finalBoss : null);
+        if (b && b.alive && b.model) b.aggro = true;
+      }
+      if (g.triggered && g.boss && !g.boss.alive) {
+        g.cleared = true;
+        g.veil.targetFade = 0;
+        g.veil.blocking = false;
+      }
     }
   }
 
@@ -490,13 +603,13 @@ class Game {
       { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', kind: 'mob', hp: 150, speed: 2.55, dmg: 25, scale: 1.0, runes: 120, x: 6, z: 16, yaw: 2.9, ry: 7.6 }
     ];
 
-    // midboss at the citadel gate (bridge end)
+    // 중간보스: 성문의 수문장 (midboss_optimized — 방패 8클립)
     const midPos = new THREE.Vector3(0, 0, 22.5);
     midPos.y = W.top(midPos.x, midPos.z);
     const mid = new Enemy(this, {
-      file: 'DemonKnightSword_rigged.glb', name: '성문의 수문장 · 도른', kind: 'midboss',
-      hp: 760, speed: 2.25, dmg: 38, scale: 1.55, runes: 900,
-      pos: midPos, yaw: 0
+      file: 'MidbossGatekeeper_rigged.glb', name: '성문의 수문장 · 도른', kind: 'midboss',
+      hp: 860, speed: 2.35, dmg: 42, rawScale: 2.0, gateClips: true, runes: 900,
+      pos: midPos, yaw: Math.PI
     });
     this.midboss = mid;
     this.enemies.push(mid);
@@ -535,6 +648,7 @@ class Game {
       }
     }
     this.allEnemiesReady = true;
+    this._beginStreaming();
   }
 
   _spawnGraceFX() {
@@ -551,7 +665,17 @@ class Game {
   onRegionLoaded(id) {
     if (id === 'region03') {
       this.spawnFinalBoss();
-      if (this.ui) this.ui.toast('북쪽, 대성당의 문이 열렸다', 2600);
+      this._setupFinalFog();
+      this._spawnChests([{ x: 32, z: -122, loot: ['magic', 'ember'] }]);
+      if (this.northVeil) {
+        this.northVeil.targetFade = 0;
+        this.northVeil.blocking = false;
+      }
+      if (this.ui) {
+        this.ui.toast('북문이 열렸다 — 대성당으로 향하라', 2800);
+        this.ui.banner('대성당 · 왕좌의 회랑', 'GRAND CATHEDRAL', 'grace', 2600);
+        this.audio.play('titleRise', { vol: 0.5, rate: 0.8 });
+      }
     }
   }
 
@@ -593,7 +717,7 @@ class Game {
       // hit point
       const hp = new THREE.Vector3(e.pos.x, e.pos.y + (e.kind === 'mob' ? 1.15 : 1.5) * e.scale * 0.7, e.pos.z);
       e.takeDamage(dmg, opts, origin);
-      this.vfx.spark(hp, dir, 0xffd9a0, opts.heavy ? 30 : 18, opts.heavy ? 1.5 : 1);
+      this.vfx.spark(hp, dir, opts.spark != null ? opts.spark : 0xffd9a0, opts.heavy ? 30 : 18, opts.heavy ? 1.5 : 1);
       this.vfx.blood(hp, dir, opts.heavy ? 12 : 7);
       this.vfx.flashAt(hp, 0xffb478, opts.heavy ? 30 : 16, 0.12);
       this.audio.play(opts.heavy ? 'hitHeavy' : 'hit', { vol: 0.85, rate: 0.95 + Math.random() * 0.15 });
@@ -609,38 +733,51 @@ class Game {
     this.player.runes += enemy.runes;
     this.ui.setRunes(this.player.runes);
     if (enemy === this.lockTarget) this.lockTarget = null;
+    this.rollDrop(enemy);
     if (enemy.kind === 'mob') {
       this.ui.toast('+' + enemy.runes + ' 룬', 1200);
       return;
     }
-    this.ui.bossHide();
-    this.cameraRig.shake(0.6, 0.6);
+    this.bossKillSequence(enemy);
+  }
+
+  /* ── 보스 막타 연출: 0.25배속 + 줌인 + 플래시 + FELLED 배너 ──────── */
+  bossKillSequence(enemy) {
+    const isFinal = enemy === this.finalBoss;
+    this.slowmo(0.25, 1.7);
+    this.cameraRig.zoomPunch(0.58, 1.9);
+    this.cameraRig.shake(0.5, 0.7);
+    this.cameraRig.fovPunch(7);
+    this.ui.killFlash(true);
+    this.vfx.flashAt(enemy.pos.clone().setY(enemy.pos.y + 1.7), 0xffcf80, 46, 0.55);
+    this.vfx.ring(enemy.pos.clone().setY(enemy.pos.y + 0.05), 1, 14, 1.1, 0xffd48a, 0.9);
+    this.audio.setMusic('none');
+    this.audio.play('bossDeath', { vol: 1.0, rate: isFinal ? 0.62 : 0.8 });
+    this.bossEngaged = false;
+
+    setTimeout(() => {
+      this.ui.banner(isFinal ? 'DEMIGOD FELLED' : 'GREAT ENEMY FELLED',
+        isFinal ? '무너진 왕좌의 주인 쓰러지다' : enemy.name + ' 쓰러지다', 'gold', 4200);
+      this.audio.play('win', { vol: 0.95, rate: isFinal ? 0.92 : 1 });
+    }, 460);
+
     if (enemy === this.midboss) {
       setTimeout(() => {
-        this.ui.banner('GREAT ENEMY FELLED', '성문의 수문장 쓰러지다', 'gold', 3600);
-        this.audio.play('win', { vol: 0.85 });
         this.ui.objective('성채 깊은 곳, 무너진 왕좌로 향하라');
-      }, 300);
-      this.bossEngaged = false;
-      this.audio.setMusic('explore');
-    } else if (enemy === this.finalBoss) {
-      setTimeout(() => {
-        this.ui.banner('GREAT ENEMY FELLED', '무너진 왕좌의 주인 쓰러지다', 'gold', 3600);
-        this.audio.play('win', { vol: 1.0 });
-        this.ui.objective('재가 다시 잠들었다');
-        setTimeout(() => this.ui.banner('잿빛 성채', '축하한다, 방랑자여 — 왕좌는 이제 너의 것이다', 'grace', 5200), 3600);
-      }, 300);
-      this.audio.setMusic('explore');
+        this.ui.toast('성문이 열렸다', 2200);
+      }, 3200);
     } else if (enemy === this.boss) {
       setTimeout(() => {
-        this.ui.banner('GREAT ENEMY FELLED', '수정 성채의 악마 쓰러지다', 'gold', 3800);
-        this.audio.play('win', { vol: 0.95 });
         this.ui.objective('북쪽 대성당, 무너진 왕좌로 향하라');
-        setTimeout(() => this.ui.toast('성채 북문이 열렸다 — 대성당으로', 3200), 2000);
-      }, 300);
-      this.audio.setMusic('explore');
-      this.bossEngaged = false;
+        this.ui.toast('성채 북문의 결계가 걷혔다 — 대성당으로', 3200);
+      }, 3200);
+    } else if (enemy === this.finalBoss) {
+      setTimeout(() => {
+        this.ui.objective('재가 다시 잠들었다');
+        setTimeout(() => this.ui.banner('잿빛 성채', '축하한다, 방랑자여 — 왕좌는 이제 너의 것이다', 'grace', 5600), 4200);
+      }, 3200);
     }
+    setTimeout(() => { if (!this.player.dead) this.audio.setMusic('explore'); }, 4200);
   }
 
   onPlayerDeath() {
@@ -675,6 +812,14 @@ class Game {
       e.actions && e.actions.roar && e.actions.roar.setEffectiveWeight(0);
     }
     if (this.boss) this.ui.bossHide();
+    // 안개 문 초기화 (살아있는 보스의 문은 다시 통행 가능)
+    for (const g of this.fogGates) {
+      if (g.boss && !g.boss.alive) continue;
+      g.triggered = false;
+      g.veil.blocking = false;
+      g.veil.targetFade = 1;
+    }
+    this.closePanels();
   }
 
   hitstop(sec) { this.hitstopT = Math.max(this.hitstopT, sec); }
@@ -880,10 +1025,210 @@ class Game {
   }
 
   closeGraceMenu() {
+    this.closePanels();
+  }
+
+  /* ══ 소지품 · 무기 · 드랍 · 보물상자 ══════════════════════════════ */
+  addItem(key, n = 1) {
+    const def = ITEMS[key];
+    if (!def) return;
+    if (def.kind === 'weapon') {
+      if (this.inv.weapons[def.weapon]) {
+        this.player.runes += 140;
+        this.ui.setRunes(this.player.runes);
+        this.ui.toast('이미 가진 무기 — 룬으로 변환', 1600);
+        return;
+      }
+      this.inv.weapons[def.weapon] = true;
+      this.ui.toast(def.name + ' 획득 — 소지품(I)에서 장비 가능', 2800);
+      this.audio.play('uiConfirm', { vol: 0.85 });
+      return;
+    }
+    this.inv.items[key] = (this.inv.items[key] || 0) + n;
+    this.ui.toast(def.name + (n > 1 ? ' ×' + n : '') + ' 획득', 1800);
+    this.audio.play('shard', { vol: 0.5, rate: 1.1 });
+  }
+
+  rollDrop(enemy) {
+    const pos = enemy.pos.clone();
+    if (enemy === this.midboss) {
+      this.spawnPickup(pos, 'weaponTwin', -0.8);
+      this.spawnPickup(pos, 'ember', 0.8);
+      return;
+    }
+    if (enemy === this.boss) {
+      this.spawnPickup(pos, 'weaponGreat', -0.9);
+      this.spawnPickup(pos, 'fire', 0.9);
+      return;
+    }
+    if (enemy === this.finalBoss) {
+      this.spawnPickup(pos, 'magic', -0.9);
+      this.spawnPickup(pos, 'ember', 0.9);
+      return;
+    }
+    const r = Math.random();
+    if (r < 0.42) this.spawnPickup(pos, 'shard', (Math.random() - 0.5) * 1.2);
+    else if (r < 0.52) this.spawnPickup(pos, 'ember', (Math.random() - 0.5) * 1.2);
+  }
+
+  spawnPickup(pos, key, spread = 0) {
+    const def = ITEMS[key];
+    if (!def) return;
+    const color = def.kind === 'weapon' ? 0xffe6b0 : (def.el === 'fire' ? 0xff9040 : def.el === 'magic' ? 0x9fd8ff : 0xd9c07a);
+    const geo = new THREE.OctahedronGeometry(0.17, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      color, emissive: color, emissiveIntensity: 1.5, metalness: 0.6, roughness: 0.3,
+      transparent: true, opacity: 0.96
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    const g = this.world.top(pos.x + spread, pos.z);
+    const baseY = (g < -9 ? pos.y : g) + 0.85;
+    mesh.position.set(pos.x + spread, baseY, pos.z);
+    this.scene.add(mesh);
+    this.pickups.push({ mesh, key, baseY, t: Math.random() * 6, taken: false });
+    this.vfx.souls(mesh.position.clone(), color, 12);
+  }
+
+  updatePickups(dt) {
+    const p = this.player;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const it = this.pickups[i];
+      it.t += dt;
+      it.mesh.rotation.y += dt * 1.6;
+      it.mesh.position.y = it.baseY + Math.sin(it.t * 2.1) * 0.14;
+      const d = Math.hypot(it.mesh.position.x - p.pos.x, it.mesh.position.z - p.pos.z);
+      if (d < 1.7 && Math.abs(it.mesh.position.y - p.pos.y) < 2.6) {
+        this.addItem(it.key, 1);
+        this.vfx.spark(it.mesh.position.clone(), null, 0xffe0a0, 20, 1.1);
+        this.scene.remove(it.mesh);
+        it.mesh.geometry.dispose(); it.mesh.material.dispose();
+        this.pickups.splice(i, 1);
+      }
+    }
+  }
+
+  equipWeapon(key) {
+    if (!this.inv.weapons[key]) {
+      this.ui.toast('아직 얻지 못한 무기다', 1400);
+      return;
+    }
+    if (this.player.setWeapon(key)) {
+      this.ui.setWeapon(this.player.weapon);
+      this.ui.toast(this.player.weapon.name + ' 장비', 1600);
+      this.audio.play('uiConfirm', { vol: 0.7 });
+      if (this.state === 'menu') this.renderInventory();
+    }
+  }
+
+  toggleMute() {
+    const m = this.audio.toggleMute();
+    this.ui.toast(m ? '음소거' : '소리 켜짐', 1200);
+    const el = document.querySelector('.tbtn.mute');
+    if (el) el.classList.toggle('off', m);
+  }
+
+  useItem(key) {
+    const def = ITEMS[key];
+    const cnt = this.inv.items[key] || 0;
+    if (!def || cnt <= 0) return;
+    if (def.kind === 'rune') {
+      this.player.runes += def.runes;
+      this.ui.setRunes(this.player.runes);
+    } else if (def.kind === 'flask') {
+      this.player.flasks = Math.min(this.player.maxFlasks, this.player.flasks + (def.flasks || 1));
+      this.ui.updateFlask(this.player.flasks);
+    } else if (def.kind === 'enchant') {
+      this.player.applyEnchant(def.el);
+      this.ui.setEnchant(ENCHANTS[def.el]);
+    } else if (def.kind === 'weapon') {
+      this.equipWeapon(def.weapon);
+      return;
+    }
+    this.audio.play('uiConfirm', { vol: 0.7 });
+    this.inv.items[key] = cnt - 1;
+    if (this.inv.items[key] <= 0) delete this.inv.items[key];
+    this.renderInventory();
+  }
+
+  renderInventory() {
+    const weapons = Object.keys(WEAPONS)
+      .filter(k => this.inv.weapons[k])
+      .map(k => Object.assign({}, WEAPONS[k], { equipped: this.player.weapon.key === k }));
+    const items = Object.keys(this.inv.items).map(k => Object.assign({}, ITEMS[k], { count: this.inv.items[k] }));
+    this.ui.inventory(true, {
+      sub: this.selectedClass === 'knight' ? '방랑 기사의 짐' : this.selectedClass === 'crystal' ? '수정 기사의 짐' : '유랑 사무라이의 짐',
+      weapons, items,
+      onEquip: (k) => { this.equipWeapon(k); this.renderInventory(); },
+      onUse: (k) => this.useItem(k)
+    });
+  }
+
+  toggleInventory() {
+    if (this.state === 'play') this.openInventory();
+    else if (this.state === 'menu' && this.menuMode === 'inventory') this.closePanels();
+  }
+
+  openInventory() {
+    if (this.state !== 'play') return;
+    this.state = 'menu';
+    this.menuMode = 'inventory';
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.audio.play('uiClick', { vol: 0.6 });
+    this.renderInventory();
+  }
+
+  closePanels() {
+    this.ui.inventory(false);
     this.ui.graceMenu(false);
+    this.menuMode = null;
     if (this.state === 'menu') {
       this.state = 'play';
       this.lastTime = performance.now();
+    }
+  }
+
+  /* ── 보물상자 ──────────────────────────────────────────────────── */
+  _spawnChests(extra) {
+    const spots = extra || [
+      { x: 19, z: 7, loot: ['weaponGreat', 'shard'] },
+      { x: 28, z: 94, loot: ['fire', 'shard'] }
+    ];
+    for (const s of spots) {
+      const gy = this.world.top(s.x, s.z);
+      if (gy < -9) continue;
+      const grp = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0x4a3520, roughness: 0.85, metalness: 0.1 });
+      const iron = new THREE.MeshStandardMaterial({ color: 0x6d5a3a, roughness: 0.55, metalness: 0.7, emissive: 0x150d05 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 0.8), wood);
+      base.position.y = 0.31; base.castShadow = true; base.receiveShadow = true;
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.2, 0.84), iron);
+      lid.position.set(0, 0.68, -0.02); lid.castShadow = true;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.1, 0.86), iron);
+      band.position.y = 0.36;
+      grp.add(base, lid, band);
+      grp.position.set(s.x, gy, s.z);
+      grp.rotation.y = Math.random() * Math.PI * 2;
+      this.scene.add(grp);
+      this.chests.push({ grp, lid, pos: new THREE.Vector3(s.x, gy, s.z), loot: s.loot, opened: false, t: 0 });
+    }
+  }
+
+  updateChests(dt) {
+    const p = this.player;
+    for (const c of this.chests) {
+      if (c.opened) {
+        c.t += dt;
+        c.lid.rotation.x = Math.min(-1.5, c.lid.rotation.x - dt * 3.4);
+        continue;
+      }
+      const d = Math.hypot(c.pos.x - p.pos.x, c.pos.z - p.pos.z);
+      if (d < 2.2 && Math.abs(c.pos.y - p.pos.y) < 2.5) {
+        c.opened = true;
+        this.ui.toast('보물상자를 열었다', 1600);
+        this.audio.play('uiConfirm', { vol: 0.8, rate: 0.85 });
+        this.vfx.spark(c.pos.clone().setY(c.pos.y + 0.8), null, 0xffd88c, 26, 1.3);
+        c.loot.forEach((k, i) => this.spawnPickup(c.pos.clone().setY(c.pos.y), k, (i - 0.5) * 0.9));
+      }
     }
   }
 
@@ -1013,10 +1358,18 @@ class Game {
       roll: cine ? false : input.press.roll,
       flask: cine ? false : input.press.flask,
       parry: cine ? false : input.press.parry,
-      ash: cine ? false : input.press.ash
+      ash: cine ? false : input.press.ash,
+      guard: cine ? false : input.hold.guard
     };
     if (!cine && input.press.lock) this.toggleLock();
     if (!cine && input.press.grace) this.tryGraceMenu();
+    if (!cine && input.press.inventory) this.toggleInventory();
+    if (!cine && input.press.mute) this.toggleMute();
+    if (!cine) {
+      if (input.press.weapon1) this.equipWeapon('straight');
+      if (input.press.weapon2) this.equipWeapon('great');
+      if (input.press.weapon3) this.equipWeapon('twin');
+    }
 
     p.lockTarget = this.lockTarget;
     p.update(dt, pin, this.cameraRig.yaw);
@@ -1032,6 +1385,10 @@ class Game {
       if (e.removed) continue;
     }
     this.updateWaves(dt);
+    this.updateFogGates(dt);
+    this.updatePickups(dt);
+    this.updateChests(dt);
+    this.ui.guardIndicator(p.isGuarding());
 
     // boss engagement (하나의 활성 보스만 바 표시)
     const bosses = [this.midboss, this.boss].filter(b => b && b.alive && b.aggro);

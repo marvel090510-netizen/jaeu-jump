@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
 import { SlashTrail } from './vfx.js';
 import { normalizeModel } from './util.js';
+import { WEAPONS, ENCHANTS } from './gear.js';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -22,17 +23,17 @@ export const CLASSES = {
   knight: {
     key: 'knight', file: 'Knight_rigged.glb', name: '방랑 기사', en: 'VAGABOND KNIGHT',
     desc: '균형 잡힌 검과 방패 없는 맨몸. 가장 정직한 소울의 길.',
-    stats: [3, 3, 4], hp: 130, stamina: 110, atk: 1.0, color: 0x9fb6d8, height: 1.78
+    stats: [3, 3, 4], hp: 130, stamina: 110, atk: 1.0, color: 0x9fb6d8, height: 1.78, weapon: 'straight'
   },
   crystal: {
     key: 'crystal', file: 'CrystalKnight_rigged.glb', name: '수정 기사', en: 'CRYSTAL KNIGHT',
     desc: '무거운 수정 대검. 느리지만 한 번의 강타가 전부를 가른다.',
-    stats: [4, 2, 5], hp: 145, stamina: 100, atk: 1.18, color: 0x8fd8e8, height: 1.86
+    stats: [4, 2, 5], hp: 145, stamina: 100, atk: 1.18, color: 0x8fd8e8, height: 1.86, weapon: 'great'
   },
   samurai: {
     key: 'samurai', file: 'CyberSamurai_rigged.glb', name: '유랑 사무라이', en: 'RONIN SAMURAI',
     desc: '빠른 카타나 연격. 종이처럼 얇은 몸, 칼날 같은 회피.',
-    stats: [2, 5, 3], hp: 112, stamina: 125, atk: 0.9, color: 0xd8b06a, height: 1.8
+    stats: [2, 5, 3], hp: 112, stamina: 125, atk: 0.9, color: 0xd8b06a, height: 1.8, weapon: 'twin'
   }
 };
 
@@ -137,6 +138,14 @@ export class Player {
     this.parried = 0;
     this.rollTilt = 0;
     this.anchor = { base: new THREE.Object3D(), tip: new THREE.Object3D() };
+
+    /* ── 2차 장비/가드 시스템 ── */
+    this.weapon = WEAPONS.straight;
+    this.enchant = null;          // { key, mul, t, dur }
+    this.guardCounterUntil = -1;  // 이 시각까지 강공격 → 가드 카운터
+    this.guardBlockT = 0;
+    this.guardBrokenUntil = 0;
+    this.guardFlash = 0;
   }
 
   async load(key) {
@@ -237,6 +246,9 @@ export class Player {
     this.stateT = 0;
     this.invuln = 0;
     this.lockTarget = null;
+    this.guardCounterUntil = -1;
+    this.guardBrokenUntil = 0;
+    this.guardBlockT = 0;
     this.model.rotation.set(0, 0, 0);
     if (this.norm) this.model.scale.setScalar(this.norm.scale);
     this.model.position.set(0, this.norm ? this.norm.baseY : 0, 0);
@@ -244,6 +256,39 @@ export class Player {
   }
 
   get forward() { return _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
+
+  get dmgMul() {
+    return this.atkMul * this.weapon.dmg * (this.enchant ? this.enchant.mul : 1);
+  }
+
+  setWeapon(key) {
+    const w = WEAPONS[key];
+    if (!w || this.weapon.key === w.key) return false;
+    this.weapon = w;
+    if (this.game.ui && this.game.ui.setWeapon) this.game.ui.setWeapon(w);
+    return true;
+  }
+
+  applyEnchant(elKey) {
+    const e = ENCHANTS[elKey];
+    if (!e) return;
+    this.enchant = { key: e.key, mul: e.mul, t: e.dur, dur: e.dur };
+    this.trail.color.set(e.trail);
+    this.trail2.color.set(e.trail);
+    if (this.game.ui && this.game.ui.setEnchant) this.game.ui.setEnchant(e);
+    this.game.vfx.souls(this.pos.clone().setY(this.pos.y + 1.1), e.trail, 22);
+    this.game.audio.play('charge', { vol: 0.5, rate: 1.4 });
+  }
+
+  clearEnchant() {
+    if (!this.enchant) return;
+    this.enchant = null;
+    this.trail.color.set(0xcfe4ff);
+    this.trail2.color.set(0xffe7c0);
+    if (this.game.ui && this.game.ui.setEnchant) this.game.ui.setEnchant(null);
+  }
+
+  get sparkColor() { return this.enchant ? ENCHANTS[this.enchant.key].spark : 0xffd9a0; }
 
   /* ── input intent helpers ──────────────────────────────────────── */
   pushBuffer(act) { this.buffer = { act, t: 0.24 }; }
@@ -264,6 +309,17 @@ export class Player {
     this.stateT += dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.damageTakenFlash = Math.max(0, this.damageTakenFlash - dt);
+    this.guardBlockT = Math.max(0, this.guardBlockT - dt);
+    this.guardFlash = Math.max(0, this.guardFlash - dt);
+
+    /* 인챈트 지속시간 */
+    if (this.enchant) {
+      this.enchant.t -= dt;
+      if (this.enchant.t <= 0) {
+        this.clearEnchant();
+        this.game.ui.toast('무기의 기운이 사그라들었다', 1400);
+      }
+    }
 
     // ── intent
     const iv = input.move;                       // {x,y} -1..1 (screen)
@@ -287,6 +343,10 @@ export class Player {
     // ── state actions
     switch (this.state) {
       case 'idle': case 'move': case 'sprint':
+        if (input.guard && this.stamina > 6 && this.game.time > this.guardBrokenUntil) {
+          this.startGuard();
+          break;
+        }
         this.groundMove(dt, dirX, dirZ, mag, world);
         if (input.attackLight) { this.pushBuffer('light'); }
         if (input.attackHeavy) { this.pushBuffer('heavy'); }
@@ -317,7 +377,6 @@ export class Player {
       case 'parry':
         this.updateParry(dt);
         break;
-
       case 'parrySuccess':
         this.vel.multiplyScalar(1 - Math.min(1, 8 * dt));
         if (this.stateT > 0.42) { this.state = 'idle'; this.stateT = 0; const b0 = this.buffer; if (b0 && b0.act === 'light') { this.buffer = null; this.tryRiposte(); } }
@@ -330,6 +389,14 @@ export class Player {
       case 'riposte':
         this.vel.multiplyScalar(1 - Math.min(1, 10 * dt));
         if (this.stateT > 0.75) { this.state = 'idle'; this.stateT = 0; }
+        break;
+
+      case 'guard':
+        this.updateGuard(dt, dirX, dirZ, mag, input);
+        break;
+
+      case 'guardCounter':
+        this.updateGuardCounter(dt);
         break;
     }
 
@@ -400,12 +467,14 @@ export class Player {
       if (gh - feet > STEP_UP) blocked = true;
       if (this.grounded && gh - gcur > 0.72) blocked = true;
     }
+    // 안개 문 / 결계 베일
+    if (world.veilAt && world.veilAt(nx, nz, feet)) blocked = true;
     if (!blocked && !world.isBlocked(nx, nz, feet)) {
       p.x = nx; p.z = nz;
     } else {
       // slide along X
-      if (!world.isBlocked(nx, p.z, feet) && world.ground(nx, p.z, feet) - feet <= STEP_UP) { p.x = nx; this.vel.z *= 0.5; }
-      else if (!world.isBlocked(p.x, nz, feet) && world.ground(p.x, nz, feet) - feet <= STEP_UP) { p.z = nz; this.vel.x *= 0.5; }
+      if (!world.isBlocked(nx, p.z, feet) && !(world.veilAt && world.veilAt(nx, p.z, feet)) && world.ground(nx, p.z, feet) - feet <= STEP_UP) { p.x = nx; this.vel.z *= 0.5; }
+      else if (!world.isBlocked(p.x, nz, feet) && !(world.veilAt && world.veilAt(p.x, nz, feet)) && world.ground(p.x, nz, feet) - feet <= STEP_UP) { p.z = nz; this.vel.x *= 0.5; }
       else { this.vel.x *= 0.2; this.vel.z *= 0.2; }
     }
     // world bounds
@@ -442,8 +511,9 @@ export class Player {
       this.buffer = null;
       if (this.game.findRiposteTarget(this.pos, this.yaw, 3.4)) { this.tryRiposte(); return; }
       this.startAttack(1);
-    } else if (b.act === 'heavy' && this.stamina >= 30) {
+    } else if (b.act === 'heavy' && this.stamina >= 18) {
       this.buffer = null;
+      if (this.game.time < this.guardCounterUntil) { this.startGuardCounter(); return; }
       this.startAttack(3, true);
     } else if (b.act === 'flask' && this.flasks > 0 && this.hp < this.maxHp) {
       this.buffer = null;
@@ -540,23 +610,25 @@ export class Player {
     this.heavy = heavy;
     this.hitDone = false;
     this.comboWindow = false;
-    this.stamina = Math.max(0, this.stamina - (heavy ? 30 : 14));
+    const w = this.weapon;
+    this.stamina = Math.max(0, this.stamina - (heavy ? 30 : 14) * w.stam);
     this.staminaDelay = 0.55;
     const a = this.actions['swing' + idx];
+    const ts = (heavy ? 0.78 : (idx === 3 ? 0.92 : 1.06)) * w.spd;
     if (a) {
       for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(k === 'swing' + idx ? 1 : 0);
       a.reset();
-      a.setEffectiveTimeScale(heavy ? 0.78 : (idx === 3 ? 0.92 : 1.06));
+      a.setEffectiveTimeScale(ts);
       a.setEffectiveWeight(1);
       a.play();
     }
-    this.attackDur = (this.swing[idx] ? this.swing[idx].duration : 0.7) / (heavy ? 0.78 : (idx === 3 ? 0.92 : 1.06));
+    this.attackDur = (this.swing[idx] ? this.swing[idx].duration : 0.7) / ts;
     this.hitAt = this.attackDur * (heavy ? 0.52 : 0.42);
     this.comboAt = this.attackDur * 0.55;
     this.endAt = this.attackDur * 0.82;
     // lunge
     _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    const lunge = heavy ? 2.4 : 1.7;
+    const lunge = (heavy ? 2.4 : 1.7) * (w.lunge / 1.7);
     this.vel.x = _v1.x * lunge;
     this.vel.z = _v1.z * lunge;
     this.curTrail = heavy ? this.trail2 : this.trail;
@@ -622,14 +694,15 @@ export class Player {
 
   doSwingHit() {
     const heavy = this.heavy;
-    const range = heavy ? 3.3 : 2.75;
-    const arc = heavy ? 1.5 : 1.25;   // radians half-angle
-    const dmg = (heavy ? 46 : (this.attackIndex === 3 ? 30 : 22)) * this.atkMul;
+    const w = this.weapon;
+    const range = heavy ? w.heavyRange : w.range;
+    const arc = heavy ? w.heavyArc : w.arc;   // radians half-angle
+    const dmg = (heavy ? 46 : (this.attackIndex === 3 ? 30 : 22)) * this.dmgMul;
     const dir = _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const origin = _v3.copy(this.pos);
     const hits = this.game.hitEnemies(origin, dir, range, arc, dmg, {
       heavy, poise: heavy ? 42 : (this.attackIndex === 3 ? 18 : 11),
-      knock: heavy ? 1.6 : 0.6
+      knock: heavy ? 1.6 : 0.6, spark: this.sparkColor
     });
     // camera kick
     this.game.cameraRig.shake(heavy ? 0.62 : 0.3, 0.22);
@@ -766,11 +839,162 @@ export class Player {
     if (this.stateT >= 1.05) { this.state = 'idle'; this.stateT = 0; }
   }
 
+  /* ── 가드 & 가드 카운터 ────────────────────────────────────────── */
+  isGuarding() {
+    return this.state === 'guard' && this.game.time > this.guardBrokenUntil;
+  }
+
+  startGuard() {
+    this.state = 'guard';
+    this.stateT = 0;
+    this.vel.multiplyScalar(0.25);
+    this.game.audio.play('uiClick', { vol: 0.18, rate: 0.7 });
+  }
+
+  updateGuard(dt, dirX, dirZ, mag, input) {
+    const w = this.game.world;
+    // 가드 유지: 스태미나 소모
+    this.stamina = Math.max(0, this.stamina - 3.6 * dt);
+    this.staminaDelay = 0.35;
+    if (this.stamina <= 0) { this.guardBreak(); return; }
+    const sp = mag * 1.75;
+    const vx = dirX * sp, vz = dirZ * sp;
+    this.vel.x += (vx - this.vel.x) * Math.min(1, 16 * dt);
+    this.vel.z += (vz - this.vel.z) * Math.min(1, 16 * dt);
+    this.moveWithCollision(dt, w);
+    if (input.attackHeavy) this.pushBuffer('heavy');
+    if (input.attackLight) this.pushBuffer('light');
+    if (input.roll) { this.buffer = null; this.startRoll(); return; }
+    if (this.buffer && this.buffer.act === 'heavy') {
+      this.buffer = null;
+      if (this.game.time < this.guardCounterUntil) { this.startGuardCounter(); return; }
+      this.startAttack(3, true);
+      return;
+    }
+    if (this.buffer && this.buffer.act === 'light') {
+      this.buffer = null;
+      this.startAttack(1);
+      return;
+    }
+    if (!input.guard && this.stateT > 0.08) { this.state = 'idle'; this.stateT = 0; }
+  }
+
+  /* 막은 직후 강공격 → 가드 카운터 */
+  startGuardCounter() {
+    this.state = 'guardCounter';
+    this.stateT = 0;
+    this.hitDone = false;
+    this.guardCounterUntil = -1;
+    this.stamina = Math.max(0, this.stamina - 24 * this.weapon.stam);
+    this.staminaDelay = 0.7;
+    this.invuln = Math.max(this.invuln, 0.2);
+    const a = this.actions.swing3;
+    if (a) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(k === 'swing3' ? 1 : 0);
+      a.reset();
+      a.setEffectiveTimeScale(0.95);
+      a.setEffectiveWeight(1);
+      a.play();
+    }
+    this.attackDur = (this.swing[3] ? this.swing[3].duration : 0.7) / 0.95;
+    this.hitAt = this.attackDur * 0.40;
+    this.endAt = this.attackDur * 0.86;
+    _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    this.vel.x = _v1.x * 3.6;
+    this.vel.z = _v1.z * 3.6;
+    this.curTrail = this.trail2;
+    this.curTrail.begin();
+    this.trailIntensity = 1.5;
+    const p = this.pos.clone().setY(this.pos.y + 1.15);
+    this.game.vfx.ring(this.pos.clone().setY(this.pos.y + 0.05), 0.5, 4.6, 0.5, this.sparkColor, 0.95);
+    this.game.vfx.spark(p, _v1, this.sparkColor, 34, 1.6);
+    this.game.vfx.flashAt(p, 0xffe0a8, 30, 0.2);
+    this.game.cameraRig.shake(0.55, 0.3);
+    this.game.cameraRig.fovPunch(6);
+    this.game.hitstop(0.1);
+    this.game.audio.play('counter', { vol: 1.0, rate: 1.05 });
+    this.game.audio.play('slashHeavy', { vol: 0.6, rate: 1.1 });
+    this.game.ui.toast('가드 카운터', 1200);
+  }
+
+  updateGuardCounter(dt) {
+    const f = Math.min(1, 6 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.moveWithCollision(dt, this.game.world);
+    if (this.stateT < this.attackDur * 0.7) this.sampleTrail();
+    if (!this.hitDone && this.stateT >= this.hitAt) {
+      this.hitDone = true;
+      this.doGuardCounterHit();
+    }
+    if (this.stateT >= this.endAt) {
+      this.curTrail.end();
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].fadeOut(0.16);
+      this.state = 'idle';
+      this.stateT = 0;
+    }
+  }
+
+  doGuardCounterHit() {
+    const w = this.weapon;
+    const dir = _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const dmg = 58 * this.dmgMul;
+    const hits = this.game.hitEnemies(_v3.copy(this.pos), dir, w.range + 0.5, w.arc + 0.35, dmg, {
+      heavy: true, poise: 165, guardCounter: true, spark: 0xffe6b0
+    });
+    const hp = this.pos.clone().setY(this.pos.y + 1.3);
+    this.game.vfx.ring(hp, 0.5, 3.4, 0.4, 0xffd68a, 0.9);
+    this.game.cameraRig.shake(0.8, 0.4);
+    this.game.cameraRig.fovPunch(8);
+    this.game.hitstop(0.12);
+    if (hits > 0) this.game.ui.toast('가드 카운터 — 자세 붕괴', 1400);
+  }
+
+  onGuardBlock(dmg, fromPos, opts) {
+    const cost = 14 + dmg * 0.55;
+    this.stamina = Math.max(0, this.stamina - cost);
+    this.staminaDelay = 1.0;
+    this.guardBlockT = 0.3;
+    this.guardFlash = 0.28;
+    this.guardCounterUntil = this.game.time + 0.95;
+    const chip = Math.max(1, Math.round(dmg * 0.12));
+    this.hp -= chip;
+    this.game.ui.hpFlash(false);
+    this.game.cameraRig.shake(0.22, 0.2);
+    const p = this.pos.clone().setY(this.pos.y + 1.2);
+    this.game.vfx.spark(p, null, 0xffe2a8, 22, 1.2);
+    this.game.vfx.flashAt(p, 0xffc880, 16, 0.12);
+    this.game.audio.play('guard', { vol: 0.85, rate: 1.0 });
+    this.game.audio.play('hitHeavy', { vol: 0.35, rate: 1.6 });
+    this.game.ui.popDamage(chip);
+    if (this.hp <= 0) { this.hp = 0; this.kill(); return true; }
+    if (this.stamina <= 0) { this.guardBreak(); return true; }
+    return true;
+  }
+
+  guardBreak() {
+    this.state = 'hurt';
+    this.stateT = 0;
+    this.hurtDur = 0.85;
+    this.guardBrokenUntil = this.game.time + 1.6;
+    this.guardCounterUntil = -1;
+    this.vel.multiplyScalar(0.2);
+    this.game.ui.toast('가드 붕괴', 1400);
+    this.game.audio.play('bossStagger', { vol: 0.5, rate: 1.2 });
+    this.game.cameraRig.shake(0.5, 0.35);
+  }
+
   /* ── damage / death ────────────────────────────────────────────── */
   takeDamage(dmg, fromPos, opts = {}) {
     if (this.dead || this.invuln > 0 || this.state === 'riposte') {
       if (this.invuln > 0 && !opts.silent) this.game.audio.play('counter', { vol: 0.25 });
       return false;
+    }
+    // 가드: 정면에서 온 공격을 막는다
+    if (this.isGuarding() && fromPos && !opts.unblockable) {
+      let dx = fromPos.x - this.pos.x, dz = fromPos.z - this.pos.z;
+      const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const facing = Math.sin(this.yaw) * dx + Math.cos(this.yaw) * dz;
+      if (facing > 0.05) return this.onGuardBlock(dmg, fromPos, opts);
     }
     this.hp -= dmg;
     this.staminaDelay = 0.9;
@@ -848,6 +1072,10 @@ export class Player {
       this.applyPoseOffsets('flask');
     } else if (this.state === 'hurt') {
       this.applyPoseOffsets('hurt');
+    } else if (this.state === 'guard') {
+      this.guardPose(1);
+    } else if (this.state === 'guardCounter') {
+      this.guardPose(Math.max(0, 1 - this.stateT / 0.14));
     }
 
     this.mixer.update(dt);
@@ -871,8 +1099,24 @@ export class Player {
     }
   }
 
-  applyPoseOffsets(kind) {
+  /* 가드 자세 — 왼팔(방패)을 몸 앞으로, 상체 살짝 숙임 */
+  guardPose(k) {
     const b = this.bones;
+    if (!b['upper_arm.L']) return;
+    const block = this.guardFlash > 0 ? 0.35 : 0;
+    _q1.setFromEuler(_e1.set(-0.62 * k, 0.62 * k, -0.3 * k - block));
+    b['upper_arm.L'].quaternion.multiply(_q1);
+    if (b['forearm.L']) {
+      _q1.setFromEuler(_e1.set(-1.32 * k, 0, 0));
+      b['forearm.L'].quaternion.multiply(_q1);
+    }
+    if (b.chest) {
+      _q1.setFromEuler(_e1.set(0.1 * k, -0.24 * k, 0));
+      b.chest.quaternion.multiply(_q1);
+    }
+  }
+
+  applyPoseOffsets(kind) {    const b = this.bones;
     if (!b.chest) return;
     if (kind === 'hurt') {
       const k = Math.min(1, this.stateT / 0.2);

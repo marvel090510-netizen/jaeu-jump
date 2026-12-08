@@ -227,6 +227,9 @@ export class World {
     this._tmp = new THREE.Vector3();
     this.spawnPoint = new THREE.Vector3(0, 3, 68);
     this.spawnYaw = Math.PI;
+    this.veils = [];            // 안개 문 / 결계 (구역 스트리밍 대기, 보스 아레나)
+    this.regionReady = {};
+    this.deferredIds = [];
   }
 
   async load(onProgress) {
@@ -350,6 +353,7 @@ export class World {
         this.scene.add(g.scene);
         this.grid.dilateWalls();
         this.regions.push({ id: r.id, root: g.scene, offset: off, info: r });
+        this.regionReady[r.id] = true;
         // 이 구역의 축복 추가
         const src = man[r.id] || {};
         const lm = src.landmarks;
@@ -365,6 +369,71 @@ export class World {
         if (typeof console !== 'undefined') console.warn('deferred region failed', r.id, e && e.message);
       }
     }
+  }
+
+  /* ── 안개 문 · 결계 베일 ─────────────────────────────────────
+     반투명 황금 안개 평면. blocking=true 이면 통행을 막는다.
+     구역 스트리밍 대기 베일과 보스 아레나 안개 문에 같이 쓴다. */
+  _veilTexture(color) {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const g = c.getContext('2d');
+    const grd = g.createLinearGradient(0, 0, 0, 128);
+    grd.addColorStop(0, 'rgba(255,255,255,0.05)');
+    grd.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+    grd.addColorStop(0.72, 'rgba(255,255,255,0.32)');
+    grd.addColorStop(1, 'rgba(255,255,255,0.75)');
+    g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 26; i++) {
+      const x = Math.random() * 128, y = Math.random() * 128;
+      const r = 10 + Math.random() * 34;
+      const rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, 'rgba(255,255,255,' + (0.04 + Math.random() * 0.09).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1.6, 1.0);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+
+  addVeil(opt) {
+    const { id, x, z } = opt;
+    const width = opt.width || 6, height = opt.height || 8;
+    const y0 = opt.y0 != null ? opt.y0 : this.ground(x, z, 999);
+    const tex = this._veilTexture();
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex, color: opt.color != null ? opt.color : 0xffd58a,
+      transparent: true, opacity: opt.opacity != null ? opt.opacity : 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height, 1, 1), mat);
+    mesh.position.set(x, y0 + height / 2, z);
+    mesh.renderOrder = 4;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    const v = {
+      id, mesh, mat, tex, x, z, width, height, y0, y1: y0 + height,
+      halfW: width / 2, halfD: 0.85, blocking: !!opt.blocking,
+      base: mat.opacity, fade: 1, t: Math.random() * 4
+    };
+    this.veils.push(v);
+    return v;
+  }
+
+  getVeil(id) { return this.veils.find(v => v.id === id) || null; }
+
+  /* 베일 통행 판정 (플레이어 이동 충돌) */
+  veilAt(x, z, feetY) {
+    for (let i = 0; i < this.veils.length; i++) {
+      const v = this.veils[i];
+      if (!v.blocking || v.fade < 0.35) continue;
+      if (Math.abs(x - v.x) > v.halfW || Math.abs(z - v.z) > v.halfD) continue;
+      if (feetY + 1.62 > v.y0 && feetY + 0.2 < v.y1) return true;
+    }
+    return false;
   }
 
   _posToWorld(p, off) {
@@ -525,6 +594,16 @@ export class World {
       const f = this.flickerLights[i];
       const n = Math.sin(t * 7.3 + f.seed) * 0.5 + Math.sin(t * 13.7 + f.seed * 2.1) * 0.3 + Math.sin(t * 2.1 + f.seed) * 0.2;
       f.light.intensity = f.base * (0.82 + 0.18 * n);
+    }
+    for (let i = 0; i < this.veils.length; i++) {
+      const v = this.veils[i];
+      v.t += dt;
+      v.tex.offset.y = (v.tex.offset.y + dt * 0.045) % 1;
+      v.tex.offset.x = Math.sin(v.t * 0.23) * 0.06;
+      v.fade += ((v.targetFade != null ? v.targetFade : 1) - v.fade) * Math.min(1, 1.6 * dt);
+      const pulse = 0.82 + 0.18 * Math.sin(v.t * 1.9) + 0.06 * Math.sin(v.t * 6.3);
+      v.mat.opacity = v.base * v.fade * pulse;
+      v.mesh.visible = v.fade > 0.01;
     }
   }
 

@@ -21,7 +21,10 @@ export class UI {
       objSub: $('obj-sub'), objTitle: document.querySelector('.obj-title'),
       death: $('death'), pause: $('pause'), hurt: $('hurt-flash'), heal: $('heal-flash'),
       keybar: $('keybar'), touch: $('touch'), load: $('loading'), loadFill: $('load-fill'), loadPct: $('load-pct'),
-      loadSub: $('load-sub'), title: $('title-screen')
+      loadSub: $('load-sub'), title: $('title-screen'),
+      inventory: $('inventory'), invSub: $('inv-sub'), invWeapons: $('inv-weapons'), invItems: $('inv-items'),
+      hudWeapon: $('hud-weapon'), hudEnchant: $('hud-enchant'), hudGuard: $('hud-guard'),
+      killFlash: $('kill-flash')
     };
     this.enemyBar = this.el.enemyHp;
     this.enemyBarInner = document.createElement('i');
@@ -232,4 +235,62 @@ export class UI {
 
   showKeybar(on) { this.el.keybar.classList.toggle('hidden', !on); }
   showTouch(on) { this.el.touch.classList.toggle('hidden', !on); }
+
+  /* ── 장비 · 소지품 ────────────────────────────────────────────── */
+  setWeapon(w) {
+    if (!this.el.hudWeapon) return;
+    this.el.hudWeapon.textContent = w.name;
+  }
+
+  setEnchant(e) {
+    const el = this.el.hudEnchant;
+    if (!el) return;
+    if (!e) { el.classList.remove('on'); el.textContent = ''; return; }
+    el.textContent = e.name + ' 인챈트';
+    el.style.color = e.css;
+    el.classList.add('on');
+  }
+
+  guardIndicator(on) {
+    if (this.el.hudGuard) this.el.hudGuard.classList.toggle('on', !!on);
+  }
+
+  killFlash(on) {
+    const el = this.el.killFlash;
+    if (!el) return;
+    el.classList.toggle('on', !!on);
+    if (on) setTimeout(() => el.classList.remove('on'), 480);
+  }
+
+  inventory(show, data) {
+    const el = this.el.inventory;
+    if (!el) return;
+    if (!show) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    this.el.invSub.textContent = data.sub || '';
+    const box = this.el.invWeapons;
+    box.innerHTML = '';
+    data.weapons.forEach(w => {
+      const it = document.createElement('div');
+      it.className = 'inv-item' + (w.equipped ? ' on' : '');
+      it.innerHTML = `<div class="ic">${w.icon || '†'}</div><div class="tx"><div class="nm">${w.name}${w.equipped ? '<span class="tag">장비 중</span>' : ''}</div><div class="ds">${w.desc}</div></div>`;
+      it.addEventListener('click', () => data.onEquip(w.key));
+      box.appendChild(it);
+    });
+    const items = this.el.invItems;
+    items.innerHTML = '';
+    if (!data.items.length) {
+      const it = document.createElement('div');
+      it.className = 'inv-item dis';
+      it.innerHTML = '<div class="ic">·</div><div class="tx"><div class="nm">비어 있음</div><div class="ds">적을 쓰러뜨리거나 보물상자를 열어 얻는다.</div></div>';
+      items.appendChild(it);
+    }
+    data.items.forEach(it => {
+      const row = document.createElement('div');
+      row.className = 'inv-item';
+      row.innerHTML = `<div class="ic">${it.icon || '◇'}</div><div class="tx"><div class="nm">${it.name}</div><div class="ds">${it.desc}</div></div><div class="ct">×${it.count}</div>`;
+      row.addEventListener('click', () => data.onUse(it.key));
+      items.appendChild(row);
+    });
+  }
 }

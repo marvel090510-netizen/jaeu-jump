@@ -49,6 +49,11 @@
       </div>
       <div class="runes" id="runes"><i></i><span id="rune-count">0</span></div>
     </div>
+    <div class="gear-row">
+      <span class="wp" id="hud-weapon">방랑 기사 직검</span>
+      <span class="en" id="hud-enchant"></span>
+      <span class="gd" id="hud-guard">가드</span>
+    </div>
   </div>
 
   <div class="hud-right">
@@ -92,6 +97,9 @@
   <div class="kb"><b>Q / Tab</b><span>록온</span></div>
   <div class="kb"><b>R</b><span>성배</span></div>
   <div class="kb"><b>G</b><span>축복</span></div>
+  <div class="kb"><b>C</b><span>가드</span></div>
+  <div class="kb"><b>I</b><span>가방</span></div>
+  <div class="kb"><b>M</b><span>음소거</span></div>
 </div>
 
 <!-- ── Touch controls ──────────────────────────────────────────────── -->
@@ -107,6 +115,9 @@
   <div class="tbtn flask"  data-act="flask"><span>성배</span></div>
   <div class="tbtn lock"   data-act="lock"><span>록온</span></div>
   <div class="tbtn grace"  data-act="grace"><span>축복</span></div>
+  <div class="tbtn guard"  data-act="guard"><span>가드</span></div>
+  <div class="tbtn bag"    data-act="bag"><span>가방</span></div>
+  <div class="tbtn mute"   data-act="mute"><span>♪</span></div>
 </div>
 
 <!-- ── Loading ─────────────────────────────────────────────────────── -->
@@ -163,6 +174,10 @@
       <div class="prow"><span>Q · Tab</span><b>록온</b></div>
       <div class="prow"><span>R</span><b>에스트 성배</b></div>
       <div class="prow"><span>G</span><b>축복 메뉴 (레벨업 · 이동)</b></div>
+      <div class="prow"><span>C (유지)</span><b>가드 · 막은 직후 강공격 = 가드 카운터</b></div>
+      <div class="prow"><span>I</span><b>소지품 (무기 · 아이템)</b></div>
+      <div class="prow"><span>1 · 2 · 3</span><b>무기 교체</b></div>
+      <div class="prow"><span>M</span><b>음소거</b></div>
       <div class="prow"><span>ESC</span><b>해제</b></div>
     </div>
     <button class="start-btn small" id="resume-btn"><span class="sb-label">계속하기</span></button>
@@ -190,6 +205,30 @@
     <div class="gm-foot"><b>G</b> · <b>Esc</b> 닫기</div>
   </div>
 </div>
+
+<!-- ── Inventory ───────────────────────────────────────────────────── -->
+<div id="inventory" class="hidden">
+  <div class="inv-panel">
+    <div class="inv-head">
+      <div class="inv-title">소지품</div>
+      <div class="inv-sub" id="inv-sub">방랑 기사의 짐</div>
+    </div>
+    <div class="inv-cols">
+      <div class="inv-col">
+        <div class="inv-h">무기</div>
+        <div class="inv-list" id="inv-weapons"></div>
+      </div>
+      <div class="inv-col">
+        <div class="inv-h">아이템</div>
+        <div class="inv-list" id="inv-items"></div>
+      </div>
+    </div>
+    <div class="inv-foot"><b>1 · 2 · 3</b> 무기 교체 · <b>I</b> / <b>Esc</b> 닫기</div>
+  </div>
+</div>
+
+<!-- ── Boss kill flash ─────────────────────────────────────────────── -->
+<div id="kill-flash"></div>
 
 <!-- ── Boss cinematic ─────────────────────────────────────────────── -->
 <div id="cine" class="hidden">
