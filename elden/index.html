@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07060a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>잿빛 성채 — ASHEN CITADEL</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/elden.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js" } }
+</script>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<!-- ── atmosphere overlays ─────────────────────────────────────────── -->
+<div id="vignette"></div>
+<div id="grain"></div>
+<div id="hurt-flash"></div>
+<div id="heal-flash"></div>
+
+<!-- ── HUD ─────────────────────────────────────────────────────────── -->
+<div id="hud" class="hidden">
+  <div class="hud-left">
+    <div class="bar hp">
+      <div class="bar-lag" id="hp-lag"></div>
+      <div class="bar-fill" id="hp-fill"></div>
+      <div class="bar-gloss"></div>
+    </div>
+    <div class="bar fp">
+      <div class="bar-fill" id="fp-fill"></div>
+      <div class="bar-gloss"></div>
+    </div>
+    <div class="bar st">
+      <div class="bar-fill" id="st-fill"></div>
+      <div class="bar-gloss"></div>
+    </div>
+    <div class="flask-row">
+      <div class="flask" id="flask">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 2h6v3.2c0 .5.2 1 .6 1.4 1.3 1.4 2.4 3.4 2.4 6.1 0 3.9-2.7 7.3-6 7.3s-6-3.4-6-7.3c0-2.7 1.1-4.7 2.4-6.1.4-.4.6-.9.6-1.4V2z"/>
+          <path class="liquid" d="M6.6 14.4h10.8c-.3 3.2-2.6 5.6-5.4 5.6s-5.1-2.4-5.4-5.6z"/>
+        </svg>
+        <span id="flask-count">4</span>
+      </div>
+      <div class="runes" id="runes"><i></i><span id="rune-count">0</span></div>
+    </div>
+  </div>
+
+  <div class="hud-right">
+    <div id="objective">
+      <div class="obj-title">폐허 성채</div>
+      <div class="obj-sub" id="obj-sub">성문의 수문장을 쓰러뜨려라</div>
+    </div>
+  </div>
+
+  <div id="bossbar" class="hidden">
+    <div class="boss-name" id="boss-name">성문의 수문장 · 도른</div>
+    <div class="boss-track">
+      <div class="boss-lag" id="boss-lag"></div>
+      <div class="boss-fill" id="boss-fill"></div>
+    </div>
+    <div class="boss-phase">PHASE II</div>
+  </div>
+
+  <div id="lockon"><div class="lo-dot"></div></div>
+  <div id="enemy-hp"></div>
+</div>
+
+<!-- ── Banners ─────────────────────────────────────────────────────── -->
+<div id="banner" class="hidden">
+  <div class="banner-line top"></div>
+  <div class="banner-text" id="banner-text"></div>
+  <div class="banner-sub" id="banner-sub"></div>
+  <div class="banner-line bottom"></div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<!-- ── Controls hint (desktop) ─────────────────────────────────────── -->
+<div id="keybar" class="hidden">
+  <div class="kb"><b>WASD</b><span>이동</span></div>
+  <div class="kb"><b>Shift</b><span>달리기</span></div>
+  <div class="kb"><b>Space</b><span>구르기</span></div>
+  <div class="kb"><b>좌클릭</b><span>약공격</span></div>
+  <div class="kb"><b>우클릭</b><span>강공격</span></div>
+  <div class="kb"><b>F</b><span>패링</span></div>
+  <div class="kb"><b>E</b><span>전회</span></div>
+  <div class="kb"><b>Q / Tab</b><span>록온</span></div>
+  <div class="kb"><b>R</b><span>성배</span></div>
+  <div class="kb"><b>G</b><span>축복</span></div>
+</div>
+
+<!-- ── Touch controls ──────────────────────────────────────────────── -->
+<div id="touch" class="hidden">
+  <div id="stick-zone">
+    <div id="stick-base"><div id="stick-knob"></div></div>
+  </div>
+  <div class="tbtn light"  data-act="light"><span>공격</span></div>
+  <div class="tbtn heavy"  data-act="heavy"><span>강공</span></div>
+  <div class="tbtn roll"   data-act="roll"><span>구르기</span></div>
+  <div class="tbtn parry"  data-act="parry"><span>패링</span></div>
+  <div class="tbtn ash"    data-act="ash"><span>전회</span></div>
+  <div class="tbtn flask"  data-act="flask"><span>성배</span></div>
+  <div class="tbtn lock"   data-act="lock"><span>록온</span></div>
+  <div class="tbtn grace"  data-act="grace"><span>축복</span></div>
+</div>
+
+<!-- ── Loading ─────────────────────────────────────────────────────── -->
+<div id="loading" class="hidden">
+  <div class="load-inner">
+    <div class="load-mark"></div>
+    <div class="load-title">잿빛 성채</div>
+    <div class="load-sub" id="load-sub">지역을 불러오는 중</div>
+    <div class="load-track"><div class="load-fill" id="load-fill"></div></div>
+    <div class="load-pct" id="load-pct">0%</div>
+  </div>
+</div>
+
+<!-- ── Title ───────────────────────────────────────────────────────── -->
+<div id="title-screen">
+  <div class="title-bg-grad"></div>
+  <div class="title-inner">
+    <div class="title-eyebrow">A SOULS-LIKE TALE</div>
+    <h1 class="title-main">잿빛 성채</h1>
+    <div class="title-en">ASHEN&nbsp;&nbsp;CITADEL</div>
+    <div class="title-rule"><i></i><span>✦</span><i></i></div>
+    <p class="title-lore">
+      오래전 불탄 성채에는 아직 꺼지지 않은 룬의 재가 내려앉는다.<br>
+      성문을 지키는 자를 넘어, 무너진 왕좌의 주인을 마주하라.
+    </p>
+
+    <div class="class-pick" id="class-pick">
+      <!-- cards injected -->
+    </div>
+
+    <button id="start-btn" class="start-btn" disabled>
+      <span class="sb-label">성채로 향한다</span>
+      <span class="sb-hint" id="start-hint">무기를 선택하세요</span>
+    </button>
+
+    <div class="title-foot">
+      <span>이동 <b>WASD</b></span><span>카메라 <b>마우스</b></span><span>공격 <b>좌/우 클릭</b></span><span>구르기 <b>Space</b></span>
+    </div>
+  </div>
+</div>
+
+<!-- ── Pause ───────────────────────────────────────────────────────── -->
+<div id="pause" class="hidden">
+  <div class="pause-inner">
+    <div class="pause-title">일시정지</div>
+    <div class="pause-rows">
+      <div class="prow"><span>마우스</span><b>카메라 회전 (클릭하여 잠금)</b></div>
+      <div class="prow"><span>WASD</span><b>이동</b></div>
+      <div class="prow"><span>Shift</span><b>달리기</b></div>
+      <div class="prow"><span>Space</span><b>구르기 · 무적</b></div>
+      <div class="prow"><span>좌 / 우 클릭</span><b>약공격 / 강공격</b></div>
+      <div class="prow"><span>F</span><b>패링 (0.22초)</b></div>
+      <div class="prow"><span>E</span><b>전회 · 검기 파동</b></div>
+      <div class="prow"><span>Q · Tab</span><b>록온</b></div>
+      <div class="prow"><span>R</span><b>에스트 성배</b></div>
+      <div class="prow"><span>G</span><b>축복 메뉴 (레벨업 · 이동)</b></div>
+      <div class="prow"><span>ESC</span><b>해제</b></div>
+    </div>
+    <button class="start-btn small" id="resume-btn"><span class="sb-label">계속하기</span></button>
+  </div>
+</div>
+
+<!-- ── Grace menu ──────────────────────────────────────────────────── -->
+<div id="grace-menu" class="hidden">
+  <div class="gm-panel">
+    <div class="gm-head">
+      <div class="gm-title">축복</div>
+      <div class="gm-sub" id="gm-grace-name">축복</div>
+    </div>
+    <div class="gm-runes"><i></i><span id="gm-runes">0</span> 룬</div>
+    <div class="gm-cols">
+      <div class="gm-col">
+        <div class="gm-h">힘을 기르다</div>
+        <div class="gm-rows" id="gm-rows"></div>
+      </div>
+      <div class="gm-col">
+        <div class="gm-h">축복으로 이동</div>
+        <div class="gm-list" id="gm-list"></div>
+      </div>
+    </div>
+    <div class="gm-foot"><b>G</b> · <b>Esc</b> 닫기</div>
+  </div>
+</div>
+
+<!-- ── Boss cinematic ─────────────────────────────────────────────── -->
+<div id="cine" class="hidden">
+  <div class="cine-bar top"></div>
+  <div class="cine-bar bot"></div>
+  <div class="cine-sub" id="cine-sub"></div>
+  <div class="cine-name" id="cine-name"></div>
+</div>
+
+<!-- ── Portrait hint ──────────────────────────────────────────────── -->
+<div id="portrait" class="hidden">
+  <div class="pt-inner">
+    <div class="pt-phone"><i></i></div>
+    <div class="pt-title">가로 모드로 회전해 주세요</div>
+    <div class="pt-sub">이 게임은 가로 화면에 맞춰 설계되었습니다</div>
+    <button id="pt-close">그냥 플레이하기</button>
+  </div>
+</div>
+
+<!-- ── Death ───────────────────────────────────────────────────────── -->
+<div id="death" class="hidden"><div class="death-text">YOU DIED</div></div>
+
+<audio id="silent-audio" preload="none"></audio>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

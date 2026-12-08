@@ -1,0 +1,1197 @@
+/* ══════════════════════════════════════════════════════════════════
+   main.js — ASHEN CITADEL
+   타이틀 → 지역 로드 → 3직업 → 소울라이크 전투 → 보스
+   ══════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { World } from './world.js';
+import { Player, CLASSES } from './player.js';
+import { Enemy } from './enemy.js';
+import { VFX } from './vfx.js';
+import { AudioEngine } from './audio.js';
+import { UI } from './ui.js';
+import { Input } from './input.js';
+import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from '../vendor/three/examples/jsm/postprocessing/OutputPass.js';
+
+const CHAR_BASE = '../rpg-assets/rigged-3d/';
+
+/* ── assets ──────────────────────────────────────────────────────── */
+class Assets {
+  constructor() {
+    this.loader = new GLTFLoader();
+    this.cache = new Map();
+  }
+  loadChar(file) {
+    if (this.cache.has(file)) return this.cache.get(file);
+    const p = this.loader.loadAsync(CHAR_BASE + file);
+    this.cache.set(file, p);
+    return p;
+  }
+}
+
+/* ── camera rig ──────────────────────────────────────────────────── */
+class CameraRig {
+  constructor(camera, world) {
+    this.camera = camera;
+    this.world = world;
+    this.yaw = Math.PI;
+    this.pitch = 0.26;
+    this.tYaw = Math.PI;
+    this.tPitch = 0.26;
+    this.dist = 5.4;
+    this.tDist = 5.4;
+    this.baseFov = camera.fov;
+    this.punch = 0;
+    this.shakeAmp = 0;
+    this.shakeT = 0;
+    this.shakeDur = 0;
+    this._pivot = new THREE.Vector3();
+    this._desired = new THREE.Vector3();
+    this._dir = new THREE.Vector3();
+    this._look = new THREE.Vector3();
+    this.mode = 'follow';
+    this.orbitA = 0;
+  }
+
+  shake(amp, dur) {
+    if (amp > this.shakeAmp || this.shakeT <= 0) {
+      this.shakeAmp = amp;
+      this.shakeDur = dur;
+      this.shakeT = dur;
+    }
+  }
+  fovPunch(deg) { this.punch = Math.min(12, this.punch + deg); }
+
+  onInput(delta, sens = 0.0026) {
+    this.tYaw -= delta.dx * sens;
+    this.tPitch += delta.dy * sens;
+    this.tPitch = Math.max(-0.32, Math.min(1.02, this.tPitch));
+    if (delta.wheel) {
+      this.tDist = Math.max(2.6, Math.min(8.5, this.tDist + delta.wheel * 0.0022));
+    }
+  }
+
+  setPose(yaw, pitch, dist) { this.tYaw = yaw; this.tPitch = pitch; this.tDist = dist; }
+
+  update(dt, player, lockTarget) {
+    const cam = this.camera;
+    this.punch *= Math.max(0, 1 - 7 * dt);
+
+    if (this.mode === 'orbit') {
+      this.orbitA += dt * 0.075;
+      const p = this._pivot.set(0, 8.6, 0);
+      const r = 17;
+      cam.position.set(p.x + Math.sin(this.orbitA) * r, p.y + 3.6 + Math.sin(this.orbitA * 0.7) * 1.2, p.z + Math.cos(this.orbitA) * r);
+      cam.lookAt(p.x, p.y + 0.4, p.z);
+      this.setFov();
+      return;
+    }
+
+    // lock-on camera framing
+    if (lockTarget && lockTarget.alive) {
+      const dx = lockTarget.pos.x - player.pos.x;
+      const dz = lockTarget.pos.z - player.pos.z;
+      const want = Math.atan2(dx, dz);
+      let d = want - this.tYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.tYaw += d * Math.min(1, 6.5 * dt);
+      const ty = 0.16 + Math.min(0.3, Math.max(0, Math.hypot(dx, dz) - 4) * 0.02);
+      this.tPitch += (ty - this.tPitch) * Math.min(1, 4 * dt);
+      this.tDist += (6.0 - this.tDist) * Math.min(1, 2.2 * dt);
+    }
+
+    // smooth
+    let dy = this.tYaw - this.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    this.yaw += dy * Math.min(1, 16 * dt);
+    this.pitch += (this.tPitch - this.pitch) * Math.min(1, 14 * dt);
+    this.dist += (this.tDist - this.dist) * Math.min(1, 8 * dt);
+
+    const pivot = this._pivot.copy(player.pos);
+    pivot.y += 1.5;
+    if (lockTarget && lockTarget.alive) {
+      // aim at mid-point between player and foe for framing
+      const dx = lockTarget.pos.x - player.pos.x, dz = lockTarget.pos.z - player.pos.z;
+      const d = Math.hypot(dx, dz);
+      pivot.x += dx * 0.16; pivot.z += dz * 0.16;
+      pivot.y += Math.min(0.5, d * 0.02);
+    }
+
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const dir = this._dir.set(Math.sin(this.yaw) * cp, -sp, Math.cos(this.yaw) * cp);
+    const desired = this._desired.copy(pivot).addScaledVector(dir, -this.dist);
+
+    // wall / terrain collision
+    if (this.world) {
+      const t = this.world.raySafeT(pivot.x, pivot.y, pivot.z, desired.x, desired.y, desired.z);
+      if (t < 1) {
+        const safe = Math.max(0.22, t);
+        desired.copy(pivolFix(pivot, dir, this.dist * safe, desired));
+      }
+    }
+
+    // shake
+    let sx = 0, sy = 0, sz = 0;
+    if (this.shakeT > 0) {
+      this.shakeT -= dt;
+      const k = Math.max(0, this.shakeT / this.shakeDur);
+      const a = this.shakeAmp * k * k;
+      const t = performance.now() * 0.001;
+      sx = Math.sin(t * 71.3) * a * 0.6 + Math.sin(t * 41.7) * a * 0.4;
+      sy = Math.cos(t * 63.1) * a * 0.6 + Math.cos(t * 37.3) * a * 0.4;
+      sz = Math.sin(t * 53.7) * a * 0.35;
+      if (this.shakeT <= 0) this.shakeAmp = 0;
+    }
+
+    cam.position.set(desired.x + sx, desired.y + sy, desired.z + sz);
+    const look = this._look.copy(pivot).addScaledVector(dir, 1.2);
+    cam.lookAt(look.x, look.y + sy * 0.5, look.z);
+    if (this.shakeT > 0) cam.rotateZ(Math.sin(performance.now() * 0.05) * this.shakeAmp * 0.02);
+    this.setFov();
+  }
+
+  setFov() {
+    const target = this.baseFov + this.punch;
+    if (Math.abs(this.camera.fov - target) > 0.01) {
+      this.camera.fov = target;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+}
+const _tmpPivot = new THREE.Vector3();
+function pivolFix(pivot, dir, d, out) {
+  return _tmpPivot.copy(pivot).addScaledVector(dir, -d);
+}
+
+/* ── Game ────────────────────────────────────────────────────────── */
+class Game {
+  constructor() {
+    this.state = 'boot';
+    this.time = 0;
+    this.hitstopT = 0;
+    this.enemies = [];
+    this.scheduled = [];
+    this.lockTarget = null;
+    this.paused = false;
+    this.canPointerLock = true;
+    this.isMobile = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && innerWidth < 900);
+    this.lowSpec = /[?&]q=low/.test(location.search);
+    this.fps = 0; this._fpsAcc = 0; this._fpsN = 0;
+    this.deaths = 0;
+    this.slowT = 0; this.slowScale = 1;
+    this.cine = null;
+    this.waves = [];
+    this.playerLevels = { hp: 0, st: 0, str: 0 };
+    this.graceLit = new Set();
+    this.lastGrace = null;
+    this.bossEngaged = false;
+  }
+
+  async boot() {
+    this.ui = new UI();
+    this.ui.loading(0.01, '성채의 재를 흩는 중');
+
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({
+      canvas, antialias: !this.isMobile, powerPreference: 'high-performance', alpha: false,
+      stencil: false, depth: true
+    });
+    const dprCap = this.lowSpec ? 1.0 : (this.isMobile ? 1.25 : 1.5);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    renderer.setSize(innerWidth, innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.22;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = !this.lowSpec;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = true;
+    this.renderer = renderer;
+
+    const scene = new THREE.Scene();
+    this.scene = scene;
+    scene.fog = new THREE.FogExp2(0x1a1720, 0.0055);
+
+    const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 400);
+    camera.position.set(0, 14, 26);
+    this.camera = camera;
+
+    this._setupSky(scene, renderer);
+    this._setupLights(scene);
+
+    // post
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(innerWidth * (this.isMobile ? 0.5 : 0.7), innerHeight * (this.isMobile ? 0.5 : 0.7)),
+      this.isMobile ? 0.46 : 0.6, 0.62, 0.78);
+    if (!this.lowSpec) composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+    this.bloom = bloom;
+
+    this.audio = new AudioEngine();
+    this.vfx = new VFX(scene);
+    this.assets = new Assets();
+    this.cameraRig = new CameraRig(camera, null);
+    this.input = new Input(canvas, this);
+    this.player = new Player(this);
+    this._bindUI();
+
+    // world
+    this.world = new World(scene);
+    await this.world.load(p => this.ui.loading(0.02 + p * 0.8, '폐허 성채와 늪지 마을을 불러오는 중'));
+    this.cameraRig.world = this.world;
+    this.cameraRig.mode = 'orbit';
+
+    this.ui.loading(0.86, '기사를 깨우는 중');
+    await this.player.load('knight');
+    this.ui.loading(1, '준비 완료');
+
+    // title pose
+    const arena = this.world.arenaBoss ? this.world.arenaBoss.center : new THREE.Vector3(0, 8, 0);
+    this.player.spawnAt(new THREE.Vector3(arena.x, 0, arena.z + 1.5), Math.PI);
+    this.player.yaw = 0; this.player.targetYaw = 0;
+    this.player.root.rotation.y = 0;
+
+    this.ui.hideLoading();
+    this.state = 'title';
+    document.getElementById('title-screen').classList.remove('gone');
+    this._kerb();
+    this._loop();
+  }
+
+  _setupSky(scene, renderer) {
+    const geo = new THREE.SphereGeometry(190, 32, 20);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: {
+        top: { value: new THREE.Color(0x090b14) },
+        mid: { value: new THREE.Color(0x241a22) },
+        bot: { value: new THREE.Color(0x6b3a24) },
+        sunDir: { value: new THREE.Vector3(0.55, 0.12, 0.82).normalize() }
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `
+        varying vec3 vDir; uniform vec3 top; uniform vec3 mid; uniform vec3 bot; uniform vec3 sunDir;
+        void main(){
+          float h = clamp(vDir.y*0.5+0.5, 0.0, 1.0);
+          vec3 c = mix(bot, mid, smoothstep(0.42, 0.62, h));
+          c = mix(c, top, smoothstep(0.6, 0.92, h));
+          float sun = pow(max(dot(normalize(vDir), sunDir), 0.0), 14.0);
+          c += vec3(1.0, 0.55, 0.22) * sun * 0.55;
+          float glow = pow(max(dot(normalize(vDir), sunDir), 0.0), 2.4);
+          c += vec3(0.45, 0.18, 0.06) * glow * 0.18;
+          // subtle stars
+          float st = step(0.9992, fract(sin(dot(floor(vDir.xy*420.0), vec2(12.9898,78.233)))*43758.5453));
+          c += vec3(st) * smoothstep(0.35,0.9,h) * 0.55;
+          gl_FragColor = vec4(c, 1.0);
+        }`
+    });
+    const sky = new THREE.Mesh(geo, mat);
+    sky.frustumCulled = false;
+    scene.add(sky);
+    this.sky = sky;
+
+    // environment reflections (armor needs this)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    const em = new THREE.Mesh(new THREE.SphereGeometry(40, 24, 16), mat.clone());
+    em.material.side = THREE.BackSide;
+    envScene.add(em);
+    const rt = pmrem.fromScene(envScene, 0.02);
+    scene.environment = rt.texture;
+    pmrem.dispose();
+  }
+
+  _setupLights(scene) {
+    const hemi = new THREE.HemisphereLight(0x6d82ab, 0x3a2c20, 1.15);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffbe86, 3.3);
+    sun.position.set(46, 58, 34);
+    sun.castShadow = true;
+    const sz = this.lowSpec ? 512 : (this.isMobile ? 1024 : 2048);
+    sun.shadow.mapSize.set(sz, sz);
+    const d = 42;
+    sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = 190;
+    sun.shadow.bias = -0.0009;
+    sun.shadow.normalBias = 0.045;
+    scene.add(sun);
+    scene.add(sun.target);
+    this.sun = sun;
+
+    const rim = new THREE.DirectionalLight(0x4a6ba8, 1.05);
+    rim.position.set(-40, 26, -50);
+    scene.add(rim);
+    this.rim = rim;
+  }
+
+  /* ── UI wiring ─────────────────────────────────────────────────── */
+  _bindUI() {
+    const cards = document.getElementById('class-pick');
+    const startBtn = document.getElementById('start-btn');
+    const hint = document.getElementById('start-hint');
+    const keys = Object.keys(CLASSES);
+    cards.innerHTML = '';
+    keys.forEach(k => {
+      const c = CLASSES[k];
+      const el = document.createElement('div');
+      el.className = 'class-card' + (k === 'knight' ? ' sel' : '');
+      el.dataset.key = k;
+      el.innerHTML = `<div class="cc-mark"></div>
+        <h3>${c.name}</h3>
+        <div class="cc-en">${c.en}</div>
+        <div class="cc-desc">${c.desc}</div>
+        <div class="cc-stats">${c.stats.map(s => '<i class="' + (s >= 3 ? 'on' : '') + '"></i>').join('')}</div>`;
+      el.addEventListener('click', () => {
+        this.selectClass(k);
+        cards.querySelectorAll('.class-card').forEach(e => e.classList.toggle('sel', e === el));
+      });
+      cards.appendChild(el);
+    });
+    this.selectedClass = 'knight';
+    startBtn.disabled = false;
+    hint.textContent = 'Esc 로 일시정지';
+    startBtn.addEventListener('click', () => this.startRun());
+    document.getElementById('resume-btn').addEventListener('click', () => this.togglePause(false));
+
+    // first gesture → audio
+    const unlock = () => {
+      this.audio.init().then(() => {
+        if (!this._musicStarted) {
+          this._musicStarted = true;
+          this.audio.setMusic('explore');
+        }
+      });
+      removeEventListener('pointerdown', unlock);
+      removeEventListener('keydown', unlock);
+    };
+    addEventListener('pointerdown', unlock);
+    addEventListener('keydown', unlock);
+
+    addEventListener('resize', () => this.resize());
+    document.getElementById('pt-close').addEventListener('click', () => {
+      this.portraitDismissed = true;
+      this.ui.portrait(false);
+    });
+    addEventListener('orientationchange', () => setTimeout(() => this.resize(), 240));
+  }
+
+  async selectClass(key) {
+    if (!CLASSES[key] || this._classToken === key) return;
+    this._classToken = key;
+    this.selectedClass = key;
+    this.audio.play('uiClick', { vol: 0.5 });
+    await this.player.load(key);
+    if (this.state === 'title') {
+      const arena = this.world.arenaBoss ? this.world.arenaBoss.center : new THREE.Vector3(0, 8, 0);
+      this.player.spawnAt(new THREE.Vector3(arena.x, 0, arena.z + 1.5), Math.PI);
+      this.player.yaw = 0; this.player.targetYaw = 0;
+      this.player.root.rotation.y = 0;
+      this.player.invuln = 0;
+    } else {
+      this.player.revive();
+      this.player.spawnAt(this.player.spawnPoint, this.player.spawnYaw);
+      this.applyClassStats();
+    }
+  }
+
+  applyClassStats() {
+    const c = CLASSES[this.selectedClass];
+    this.player.maxHp = c.hp; this.player.hp = c.hp;
+    this.player.maxStamina = c.stamina; this.player.stamina = c.stamina;
+    this.player.atkMul = c.atk;
+    this.ui.setVitals(this.player.hp, this.player.maxHp, this.player.stamina, this.player.maxStamina);
+  }
+
+  startRun() {
+    if (this.state !== 'title') return;
+    this.state = 'play';
+    this.audio.play('titleRise', { vol: 0.8 });
+    this.audio.play('uiConfirm', { vol: 0.7 });
+    document.getElementById('title-screen').classList.add('gone');
+    this.cameraRig.mode = 'follow';
+    this.ui.showHUD(true);
+    this.ui.showKeybar(!this.isMobile);
+    this.ui.showTouch(this.isMobile);
+    this.applyClassStats();
+    this.player.flasks = this.player.maxFlasks;
+    this.ui.updateFlask(this.player.flasks);
+    this.ui.setRunes(0);
+
+    const sp = this.world.spawnPoint.clone();
+    const yaw = Math.PI; // facing north (-Z)
+    this.player.spawnAt(sp, yaw === 0 ? 0 : yaw);
+    this.player.spawnPoint.copy(sp);
+    this.player.spawnYaw = 0; // face the citadel (north = -Z → yaw PI? see forward)
+    this.player.targetYaw = Math.PI;
+    this.player.yaw = Math.PI;
+    this.lastGrace = null;
+
+    // grace triggers
+    this.world.graces.forEach(g => { g.lit = false; });
+    this.ui.objective('북쪽 폐허 성채로 향하라');
+    this.cameraRig.setPose(Math.PI, 0.24, 5.6);
+    this.cameraRig.yaw = Math.PI; this.cameraRig.tYaw = Math.PI;
+
+    setTimeout(() => {
+      this.ui.banner('잿빛 성채', 'ASHEN CITADEL', 'gold', 2600);
+    }, 500);
+    setTimeout(() => {
+      this.ui.toast('WASD 이동 · 마우스로 시점 · 좌클릭 공격', 3600);
+    }, 3200);
+
+    this.spawnEnemies();
+    this._spawnGraceFX();
+    // 후반 구역(대성당)은 백그라운드로
+    if (this.world.deferredIds && this.world.deferredIds.length) {
+      setTimeout(() => {
+        this.world.loadDeferred(this.world.deferredIds, (id) => this.onRegionLoaded(id));
+      }, 2200);
+    }
+  }
+
+  /* ── enemies ───────────────────────────────────────────────────── */
+  async spawnEnemies() {
+    const W = this.world;
+    const defs = [
+      /* 늪지 마을 (region02, offset z+120) */
+      { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', kind: 'mob', hp: 145, speed: 2.6, dmg: 24, scale: 1.0, runes: 120, x: 12, z: 116, yaw: 0.6, ry: 2.6 },
+      { file: 'ArmoredKnightIncense_rigged.glb', name: '향로 기사', kind: 'mob', hp: 165, speed: 2.0, dmg: 26, scale: 1.0, runes: 95, x: -13, z: 110, yaw: 2.2, ry: 2.6 },
+      { file: 'ArmoredBearWarrior_rigged.glb', name: '갑주 곰', kind: 'mob', hp: 250, speed: 1.62, dmg: 34, scale: 1.15, runes: 150, x: 26, z: 96, yaw: 3.6, ry: 2.6 },
+      /* 성채 (region01) */
+      { file: 'ArmoredKnightIncense_rigged.glb', name: '향로 기사', kind: 'mob', hp: 170, speed: 2.0, dmg: 26, scale: 1.0, runes: 100, x: -15, z: 4, yaw: 1.2, ry: 7.6 },
+      { file: 'IceWarrior_rigged.glb', name: '서리 전사', kind: 'mob', hp: 200, speed: 1.78, dmg: 30, scale: 1.03, runes: 120, x: 15, z: -10, yaw: 4.2, ry: 7.6 },
+      { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', kind: 'mob', hp: 150, speed: 2.55, dmg: 25, scale: 1.0, runes: 120, x: 6, z: 16, yaw: 2.9, ry: 7.6 }
+    ];
+
+    // midboss at the citadel gate (bridge end)
+    const midPos = new THREE.Vector3(0, 0, 22.5);
+    midPos.y = W.top(midPos.x, midPos.z);
+    const mid = new Enemy(this, {
+      file: 'DemonKnightSword_rigged.glb', name: '성문의 수문장 · 도른', kind: 'midboss',
+      hp: 760, speed: 2.25, dmg: 38, scale: 1.55, runes: 900,
+      pos: midPos, yaw: 0
+    });
+    this.midboss = mid;
+    this.enemies.push(mid);
+
+    // citadel boss (arena)
+    const bp = W.arenaBoss ? W.arenaBoss.center.clone() : new THREE.Vector3(0, 0, 0);
+    bp.y = W.top(bp.x, bp.z);
+    const boss = new Enemy(this, {
+      file: 'CrystalDemon_rigged.glb', name: '수정 성채의 악마 · 아르곤', kind: 'boss',
+      hp: 1080, speed: 2.15, dmg: 44, scale: 1.95, runes: 2400,
+      pos: bp, yaw: 0
+    });
+    this.boss = boss;
+    this.bossHome = bp.clone();
+    this.enemies.push(boss);
+
+    const queue = [...defs.map(d => ({ type: 'mob', d })), { type: 'mid', e: mid }, { type: 'boss', e: boss }];
+    for (const item of queue) {
+      if (this.state === 'boot') return;
+      try {
+        if (item.type === 'mob') {
+          const d = item.d;
+          const p = W.findOpen(d.x, d.z, d.ry || 2.6);
+          const e = new Enemy(this, Object.assign({}, d, { pos: p, yaw: d.yaw, kind: 'mob' }));
+          await e.load();
+          this.enemies.push(e);
+          e.root.visible = true;
+          // hidden until loaded
+        } else {
+          item.e.root.visible = false;
+          await item.e.load();
+          item.e.root.visible = true;
+        }
+      } catch (err) {
+        console.warn('enemy load failed', err && err.message);
+      }
+    }
+    this.allEnemiesReady = true;
+  }
+
+  _spawnGraceFX() {
+    for (const g of this.world.graces) {
+      const light = new THREE.PointLight(0xffc46a, 8, 14, 1.7);
+      light.position.copy(g.pos).add(new THREE.Vector3(0, 1.2, 0));
+      this.scene.add(light);
+      g.light = light;
+      g.baseI = 8;
+      g.t = Math.random() * 10;
+    }
+  }
+
+  onRegionLoaded(id) {
+    if (id === 'region03') {
+      this.spawnFinalBoss();
+      if (this.ui) this.ui.toast('북쪽, 대성당의 문이 열렸다', 2600);
+    }
+  }
+
+  async spawnFinalBoss() {
+    if (this.finalBoss) return;
+    const center = (this.world.landmarks && this.world.landmarks.ARENA03)
+      ? this.world.landmarks.ARENA03.clone()
+      : new THREE.Vector3(0, 9.05, -136);
+    center.y = this.world.ground(center.x, center.z, center.y + 1.5);
+    const boss = new Enemy(this, {
+      file: 'ObsidianDemon_rigged.glb', name: '무너진 왕좌의 주인 · 오르반', kind: 'boss',
+      hp: 1500, speed: 2.3, dmg: 52, kindScale: 2, runes: 5000, pos: center, yaw: Math.PI
+    });
+    this.finalBoss = boss;
+    this.enemies.push(boss);
+    boss.root.visible = false;
+    try {
+      await boss.load();
+      boss.root.visible = true;
+    } catch (e) { console.warn('final boss load failed', e && e.message); }
+  }
+
+  /* ── combat helpers ────────────────────────────────────────────── */
+  hitEnemies(origin, dir, range, arc, dmg, opts = {}) {
+    let hits = 0;
+    const ox = origin.x, oz = origin.z;
+    const dx = dir.x, dz = dir.z;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.model) continue;
+      const ex = e.pos.x - ox, ez = e.pos.z - oz;
+      const dist = Math.hypot(ex, ez);
+      const rad = (e.kind === 'boss' ? 1.9 : e.kind === 'midboss' ? 1.5 : 0.85);
+      if (dist > range + rad) continue;
+      const dy = Math.abs(e.pos.y - origin.y);
+      if (dy > 2.6) continue;
+      const nx = ex / (dist || 1), nz = ez / (dist || 1);
+      const ang = Math.acos(Math.max(-1, Math.min(1, nx * dx + nz * dz)));
+      if (ang > arc && dist > rad + 0.5) continue;
+      // hit point
+      const hp = new THREE.Vector3(e.pos.x, e.pos.y + (e.kind === 'mob' ? 1.15 : 1.5) * e.scale * 0.7, e.pos.z);
+      e.takeDamage(dmg, opts, origin);
+      this.vfx.spark(hp, dir, 0xffd9a0, opts.heavy ? 30 : 18, opts.heavy ? 1.5 : 1);
+      this.vfx.blood(hp, dir, opts.heavy ? 12 : 7);
+      this.vfx.flashAt(hp, 0xffb478, opts.heavy ? 30 : 16, 0.12);
+      this.audio.play(opts.heavy ? 'hitHeavy' : 'hit', { vol: 0.85, rate: 0.95 + Math.random() * 0.15 });
+      if (opts.heavy) this.audio.play('slashHeavy', { vol: 0.5, rate: 0.9 });
+      hits++;
+      if (e.kind !== 'mob') this.ui.bossSet(e.hp / e.maxHp);
+      if (!e.aggro) e.aggro = true;
+    }
+    return hits;
+  }
+
+  onEnemyDeath(enemy) {
+    this.player.runes += enemy.runes;
+    this.ui.setRunes(this.player.runes);
+    if (enemy === this.lockTarget) this.lockTarget = null;
+    if (enemy.kind === 'mob') {
+      this.ui.toast('+' + enemy.runes + ' 룬', 1200);
+      return;
+    }
+    this.ui.bossHide();
+    this.cameraRig.shake(0.6, 0.6);
+    if (enemy === this.midboss) {
+      setTimeout(() => {
+        this.ui.banner('GREAT ENEMY FELLED', '성문의 수문장 쓰러지다', 'gold', 3600);
+        this.audio.play('win', { vol: 0.85 });
+        this.ui.objective('성채 깊은 곳, 무너진 왕좌로 향하라');
+      }, 300);
+      this.bossEngaged = false;
+      this.audio.setMusic('explore');
+    } else if (enemy === this.finalBoss) {
+      setTimeout(() => {
+        this.ui.banner('GREAT ENEMY FELLED', '무너진 왕좌의 주인 쓰러지다', 'gold', 3600);
+        this.audio.play('win', { vol: 1.0 });
+        this.ui.objective('재가 다시 잠들었다');
+        setTimeout(() => this.ui.banner('잿빛 성채', '축하한다, 방랑자여 — 왕좌는 이제 너의 것이다', 'grace', 5200), 3600);
+      }, 300);
+      this.audio.setMusic('explore');
+    } else if (enemy === this.boss) {
+      setTimeout(() => {
+        this.ui.banner('GREAT ENEMY FELLED', '수정 성채의 악마 쓰러지다', 'gold', 3800);
+        this.audio.play('win', { vol: 0.95 });
+        this.ui.objective('북쪽 대성당, 무너진 왕좌로 향하라');
+        setTimeout(() => this.ui.toast('성채 북문이 열렸다 — 대성당으로', 3200), 2000);
+      }, 300);
+      this.audio.setMusic('explore');
+      this.bossEngaged = false;
+    }
+  }
+
+  onPlayerDeath() {
+    this.deaths++;
+    this.ui.death(true);
+    this.audio.play('lose', { vol: 1.0 });
+    this.audio.setMusic('none');
+    this.lockTarget = null;
+    setTimeout(() => {
+      this.respawn();
+    }, 4200);
+  }
+
+  respawn() {
+    this.ui.death(false);
+    this.player.revive();
+    const g = this.lastGrace ? this.lastGrace.pos : this.world.spawnPoint;
+    const yaw = this.lastGrace ? this.lastGrace.yaw || 0 : Math.PI;
+    this.player.spawnAt(g.clone(), yaw);
+    this.player.spawnPoint.copy(g);
+    this.player.flasks = this.player.maxFlasks;
+    this.player.hp = this.player.maxHp;
+    this.ui.updateFlask(this.player.flasks);
+    this.audio.setMusic('explore');
+    this.bossEngaged = false;
+    // reset bosses that were engaged
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (e === this.boss) { e.hp = e.maxHp; e.phase = 1; e.pos.copy(this.bossHome); }
+      if (e === this.midboss) { e.hp = e.maxHp; e.phase = 1; }
+      e.aggro = false; e.state = 'idle'; e.ui = null;
+      e.actions && e.actions.roar && e.actions.roar.setEffectiveWeight(0);
+    }
+    if (this.boss) this.ui.bossHide();
+  }
+
+  hitstop(sec) { this.hitstopT = Math.max(this.hitstopT, sec); }
+
+  schedule(delay, fn) { this.scheduled.push({ t: delay, fn }); }
+
+  slowmo(scale, dur) { this.slowScale = scale; this.slowT = Math.max(this.slowT, dur); }
+
+  findRiposteTarget(pos, yaw, range) {
+    let best = null, bestD = range;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    for (const e of this.enemies) {
+      if (!e.alive || !e.model) continue;
+      if (!e.riposteUntil || this.time > e.riposteUntil) continue;
+      const dx = e.pos.x - pos.x, dz = e.pos.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestD) continue;
+      const dot = (dx * fx + dz * fz) / (d || 1);
+      if (dot < -0.2) continue;
+      best = e; bestD = d;
+    }
+    return best;
+  }
+
+  /* 전회: 전방으로 뻗는 황금 검기 파동 */
+  spawnAshWave(pos, dir, mul) {
+    const geo = new THREE.RingGeometry(0.72, 1.0, 40, 1, -1.0, 2.0);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffdc94, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide, depthWrite: false
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(pos.x + dir.x * 1.3, pos.y + 0.75, pos.z + dir.z * 1.3);
+    mesh.rotation.y = Math.atan2(dir.x, dir.z);
+    mesh.scale.setScalar(1.1);
+    this.scene.add(mesh);
+    const w = { mesh, dir: dir.clone(), t: 0, dur: 0.62, hit: new Set(), mul, pos: pos.clone() };
+    this.waves.push(w);
+    this.audio.play('ult_sword' in this.audio.buffers ? 'ult_sword' : 'slashHeavy', { vol: 0.9, rate: 0.9 });
+    this.audio.play('slashHeavy', { vol: 0.8, rate: 0.7 });
+    this.vfx.spark(pos.clone().setY(pos.y + 1.0), dir, 0xffe0a0, 24, 1.4);
+    this.vfx.flashAt(pos.clone().setY(pos.y + 1.2), 0xffcf80, 26, 0.25);
+  }
+
+  updateWaves(dt) {
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const w = this.waves[i];
+      w.t += dt;
+      const k = w.t / w.dur;
+      const dist = 17 * (1 - Math.pow(1 - k, 1.7));
+      w.mesh.position.set(w.pos.x + w.dir.x * dist, w.pos.y + 0.78, w.pos.z + w.dir.z * dist);
+      w.mesh.scale.setScalar(1.1 + k * 1.9);
+      w.mesh.material.opacity = Math.max(0, 1 - Math.pow(k, 1.8));
+      const cx = w.mesh.position.x, cz = w.mesh.position.z;
+      // trail sparks
+      if (Math.random() < 0.9) {
+        this.vfx.spark(new THREE.Vector3(cx, w.pos.y + 0.7 + Math.random() * 1.4, cz), w.dir, 0xffd88c, 2, 0.5);
+      }
+      for (const e of this.enemies) {
+        if (!e.alive || !e.model || w.hit.has(e)) continue;
+        const d = Math.hypot(e.pos.x - cx, e.pos.z - cz);
+        if (d < 2.3) {
+          w.hit.add(e);
+          const dmg = Math.round(42 * w.mul);
+          e.takeDamage(dmg, { heavy: true, poise: 55 }, w.pos);
+          const hp = new THREE.Vector3(e.pos.x, e.pos.y + 1.3, e.pos.z);
+          this.vfx.spark(hp, w.dir, 0xffe0a8, 26, 1.5);
+          this.vfx.blood(hp, w.dir, 10);
+          this.audio.play('hitHeavy', { vol: 0.85, rate: 1.1 });
+          this.cameraRig.shake(0.35, 0.2);
+        }
+      }
+      if (w.t >= w.dur) {
+        this.scene.remove(w.mesh);
+        w.mesh.geometry.dispose(); w.mesh.material.dispose();
+        this.waves.splice(i, 1);
+      }
+    }
+  }
+
+  /* ── 보스 2페이즈 연출 ─────────────────────────────────────────── */
+  bossCinematic(boss) {
+    if (this.cine) return;
+    const lines = boss.kind === 'boss'
+      ? ['“…아직, 재가 식지 않았다.”', '“무너진 왕좌에 다시 불을 지피마.”']
+      : ['“성문은… 네게 열리지 않는다.”', '“이 다리에서 재가 되어라.”'];
+    const line = lines[Math.floor(Math.random() * lines.length)];
+    this.cine = { t: 0, dur: 3.0, boss, from: this.camera.position.clone() };
+    this.ui.cine(true, boss.name, line);
+    this.audio.play('phase', { vol: 0.9, rate: 1 });
+    this.slowmo(0.32, 2.4);
+    if (document.pointerLockElement) { /* keep lock; camera is scripted */ }
+  }
+
+  updateCine(raw) {
+    const c = this.cine;
+    if (!c) return;
+    c.t += raw;
+    const b = c.boss;
+    const k = Math.min(1, c.t / 0.55);
+    const hold = 1.9;
+    const outK = Math.max(0, Math.min(1, (c.t - (0.55 + hold)) / 0.55));
+    const h = (b.norm ? b.norm.height : 3.2);
+    const ang = b.yaw + 0.7;
+    const dist = h * 1.55;
+    const target = new THREE.Vector3(
+      b.pos.x + Math.sin(ang) * dist,
+      b.pos.y + h * 0.52,
+      b.pos.z + Math.cos(ang) * dist
+    );
+    const look = new THREE.Vector3(b.pos.x, b.pos.y + h * 0.55, b.pos.z);
+    const cam = this.camera.position;
+    if (outK <= 0) {
+      cam.lerpVectors(c.from, target, k * k * (3 - 2 * k));
+      this.camera.lookAt(look);
+    } else {
+      // 복귀: 플레이어 뒤로
+      const p = this.player.pos;
+      const back = new THREE.Vector3(
+        p.x - Math.sin(this.cameraRig.yaw) * 5.4,
+        p.y + 2.6,
+        p.z - Math.cos(this.cameraRig.yaw) * 5.4
+      );
+      cam.lerpVectors(target, back, outK * outK * (3 - 2 * outK));
+      this.camera.lookAt(p.x, p.y + 1.4, p.z);
+    }
+    if (c.t >= 0.55 + hold + 0.55) {
+      this.cine = null;
+      this.ui.cine(false);
+    }
+  }
+
+  /* ── 축복 메뉴 ─────────────────────────────────────────────────── */
+  openGraceMenu(grace) {
+    if (this.state !== 'play') return;
+    this.state = 'menu';
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.audio.play('uiConfirm', { vol: 0.7, rate: 0.9 });
+    this.renderGraceMenu(grace);
+  }
+
+  renderGraceMenu(grace) {
+    const p = this.player;
+    const lv = this.playerLevels;
+    const base = 150;
+    const total = lv.hp + lv.st + lv.str;
+    const cost = Math.round(base * Math.pow(1.17, total));
+    const stats = [
+      { key: 'hp', name: '생명력', desc: '+14 HP', level: lv.hp + 1, cost },
+      { key: 'st', name: '지구력', desc: '+10 ST', level: lv.st + 1, cost },
+      { key: 'str', name: '힘', desc: '+6% 공격', level: lv.str + 1, cost }
+    ];
+    const graces = this.world.graces.filter(g => g.lit).map(g => ({
+      name: g.name, pos: g.pos, here: grace && g === grace
+    }));
+    this.ui.graceMenu(true, {
+      graceName: grace ? grace.name : '축복',
+      runes: p.runes,
+      stats,
+      graces: graces.length ? graces : [{ name: '아직 발견한 축복이 없다', here: true }],
+      onLevel: (key) => this.levelUp(key, cost, grace),
+      onTravel: (g) => this.fastTravel(g)
+    });
+  }
+
+  levelUp(key, cost, grace) {
+    const p = this.player;
+    if (p.runes < cost) { this.audio.play('uiClick', { vol: 0.4 }); return; }
+    p.runes -= cost;
+    this.playerLevels[key]++;
+    if (key === 'hp') { p.maxHp += 14; p.hp = p.maxHp; }
+    if (key === 'st') { p.maxStamina += 10; p.stamina = p.maxStamina; }
+    if (key === 'str') { p.atkMul *= 1.06; }
+    this.ui.setRunes(p.runes);
+    this.ui.setVitals(p.hp, p.maxHp, p.stamina, p.maxStamina);
+    this.audio.play('grace', { vol: 0.5 });
+    this.vfx.souls(p.pos.clone().setY(p.pos.y + 1), 0xffe0a0, 16);
+    this.renderGraceMenu(grace);
+  }
+
+  fastTravel(g) {
+    const p = this.player;
+    this.closeGraceMenu();
+    this.ui.banner('축복 이동', g.name, 'grace', 2200);
+    this.game && null;
+    setTimeout(() => {
+      p.spawnAt(g.pos.clone().add(new THREE.Vector3(0, 0.2, 0)), 0);
+      p.flasks = p.maxFlasks;
+      p.hp = p.maxHp;
+      p.fp = p.maxFp;
+      this.ui.updateFlask(p.flasks);
+      this.audio.play('grace', { vol: 0.75 });
+      this.cameraRig.setPose(0, 0.25, 5.6);
+      this.cameraRig.yaw = 0; this.cameraRig.tYaw = 0;
+      // 가까운 보스 리셋
+      for (const e of this.enemies) {
+        if (e.kind !== 'mob' && e.alive) { e.aggro = false; e.state = 'idle'; }
+      }
+      this.ui.bossHide();
+      this.activeBoss = null;
+    }, 350);
+  }
+
+  closeGraceMenu() {
+    this.ui.graceMenu(false);
+    if (this.state === 'menu') {
+      this.state = 'play';
+      this.lastTime = performance.now();
+    }
+  }
+
+  togglePause(force) {
+    if (this.state !== 'play') return;
+    const on = force === undefined ? !this.paused : force;
+    this.paused = on;
+    this.ui.pause(on);
+    if (on) {
+      this.audio.suspend();
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else {
+      this.audio.resume();
+      this.input.requestLockSafe && this.input.requestLockSafe();
+      this.lastTime = performance.now();
+    }
+  }
+
+  onPointerLockChange(locked) {
+    this.canPointerLock = true;
+  }
+
+  debugToggle() {
+    this.debugTop = !this.debugTop;
+    if (this.debugTop) {
+      this._dbgCam = this.camera.clone();
+    }
+  }
+
+  /* ── lock-on ───────────────────────────────────────────────────── */
+  toggleLock() {
+    if (this.lockTarget) { this.lockTarget = null; this.audio.play('uiClick', { vol: 0.3 }); return; }
+    const p = this.player;
+    let best = null, bestScore = 1e9;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    for (const e of this.enemies) {
+      if (!e.alive || !e.model) continue;
+      const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 26 || d < 0.5) continue;
+      if (Math.abs(e.pos.y - p.pos.y) > 9) continue;
+      const dot = (dx * fx + dz * fz) / d;
+      const facing = dot > 0.2 ? 0 : 1;
+      const score = d * 0.6 + facing * 14 + (1 - dot) * 6;
+      if (score < bestScore) { bestScore = score; best = e; }
+    }
+    if (best) {
+      this.lockTarget = best;
+      this.audio.play('uiClick', { vol: 0.4 });
+    }
+  }
+
+  /* ── frame ─────────────────────────────────────────────────────── */
+  _loop() {
+    this.lastTime = performance.now();
+    this._lastRaf = performance.now();
+    const tick = (now) => {
+      this._lastRaf = performance.now();
+      requestAnimationFrame(tick);
+      this._tick(now);
+    };
+    this._tickFn = tick;
+    requestAnimationFrame(tick);
+    // 일부 브라우저/헤드리스에서 rAF가 멈추면 타이머로 이어간다 (탭이 보일 때만)
+    setInterval(() => {
+      const now = performance.now();
+      if (document.visibilityState === 'visible' && now - this._lastRaf > 400) {
+        this._lastRaf = now;
+        this._tick(now);
+      }
+    }, 200);
+  }
+
+  _tick(now) {
+    let raw = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    if (raw > 0.125) raw = 0.125;
+    if (raw <= 0) raw = 0.001;
+    this._fpsAcc += raw; this._fpsN++;
+    if (this._fpsAcc > 0.5) { this.fps = Math.round(this._fpsN / this._fpsAcc); this._fpsAcc = 0; this._fpsN = 0; }
+
+    if (this.cine) this.updateCine(raw);
+    if (this.state === 'play' && !this.paused) {
+      if (this.hitstopT > 0) {
+        this.hitstopT -= raw;
+        this.cameraRig.update(raw, this.player, this.lockTarget);
+        this.vfx.update(0.0001);
+        this.render();
+        return;
+      }
+      this.time += raw;
+      let dt = raw;
+      if (this.slowT > 0) { this.slowT -= raw; dt = raw * this.slowScale; }
+      this.update(dt);
+    } else if (this.state === 'title') {
+      this.titleTime = (this.titleTime || 0) + raw;
+      this.cameraRig.mode = 'orbit';
+      this.cameraRig.update(raw, this.player, null);
+      this.world.update(this.titleTime, raw);
+      this.player.mixer && this.player.mixer.update(raw * 0.85);
+      this.player.root.position.copy(this.player.pos);
+      this.vfx.update(raw);
+      this.render();
+    } else if (this.state === 'boot') {
+    } else {
+      this.render();
+    }
+  }
+
+  update(dt) {
+    const p = this.player;
+    const input = this.input;
+    input.sample();
+
+    // camera input
+    const d = input.consumeCam();
+    if (!this.lockTarget) this.cameraRig.onInput(d, this.isMobile ? 0.0036 : 0.0026);
+    else this.cameraRig.onInput({ dx: d.dx * 0.35, dy: d.dy * 0.35, wheel: d.wheel }, this.isMobile ? 0.0036 : 0.0026);
+
+    // player intent
+    const cine = !!this.cine;
+    const pin = {
+      move: cine ? { x: 0, y: 0 } : input.move,
+      sprint: cine ? false : input.sprintKey,
+      attackLight: cine ? false : input.press.light,
+      attackHeavy: cine ? false : input.press.heavy,
+      roll: cine ? false : input.press.roll,
+      flask: cine ? false : input.press.flask,
+      parry: cine ? false : input.press.parry,
+      ash: cine ? false : input.press.ash
+    };
+    if (!cine && input.press.lock) this.toggleLock();
+    if (!cine && input.press.grace) this.tryGraceMenu();
+
+    p.lockTarget = this.lockTarget;
+    p.update(dt, pin, this.cameraRig.yaw);
+    input.clearPress();
+
+    if (this.lockTarget && (!this.lockTarget.alive || !this.lockTarget.model)) this.lockTarget = null;
+
+    // enemies (시네마틱 중에는 보스만 움직인다)
+    for (const e of this.enemies) {
+      if (!e.model) continue;
+      if (cine && e !== this.cine.boss) { e.mixer.update(dt * 0.35); continue; }
+      e.update(dt, p);
+      if (e.removed) continue;
+    }
+    this.updateWaves(dt);
+
+    // boss engagement (하나의 활성 보스만 바 표시)
+    const bosses = [this.midboss, this.boss].filter(b => b && b.alive && b.aggro);
+    const act = bosses.length ? bosses[bosses.length - 1] : null;
+    if (act) {
+      if (this.activeBoss !== act) {
+        this.activeBoss = act;
+        this.ui.bossShow(act.name, act.hp / act.maxHp);
+        this.audio.setMusic('boss');
+        if (act === this.boss && !this.bossIntroShown) {
+          this.bossIntroShown = true;
+          this.ui.banner('수정 성채의 악마', '아르곤, 무너진 왕좌의 주인', 'gold', 2600);
+        }
+      }
+      this.ui.bossSet(act.hp / act.maxHp);
+    } else if (this.activeBoss && (!this.activeBoss.alive)) {
+      this.activeBoss = null;
+      this.ui.bossHide();
+    }
+
+    // grace proximity
+    this._checkGrace(dt);
+    this._toggleGraceBtn(this._nearGrace);
+
+    // scheduled
+    for (let i = this.scheduled.length - 1; i >= 0; i--) {
+      this.scheduled[i].t -= dt;
+      if (this.scheduled[i].t <= 0) {
+        const fn = this.scheduled[i].fn;
+        this.scheduled.splice(i, 1);
+        fn();
+      }
+    }
+
+    // camera
+    if (!cine) this.cameraRig.update(dt, p, this.lockTarget);
+    this.sun.position.set(p.pos.x + 46, p.pos.y + 58, p.pos.z + 34);
+    this.sun.target.position.copy(p.pos);
+
+    // world & fx
+    this.world.update(this.time, dt);
+    this.vfx.update(dt);
+
+    // HUD
+    this.ui.setVitals(p.hp, p.maxHp, p.stamina, p.maxStamina);
+    this.ui.lockAt(this.lockTarget ? this.lockTarget.pos.clone().setY(this.lockTarget.pos.y + 1.4) : null, this.camera, !!this.lockTarget && this.lockTarget.alive);
+    this._updateEnemyBar();
+
+    // tension audio
+    const nearest = this._nearestEnemyDist();
+    this.audio.setTension(Math.max(0, 1 - nearest / 18));
+
+    this.render();
+  }
+
+  _nearestEnemyDist() {
+    let m = 99;
+    for (const e of this.enemies) {
+      if (!e.alive || !e.model) continue;
+      const d = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z);
+      if (d < m) m = d;
+    }
+    return m;
+  }
+
+  _updateEnemyBar() {
+    let target = this.lockTarget;
+    if (!target) {
+      let best = 18;
+      for (const e of this.enemies) {
+        if (!e.alive || !e.model || e.kind !== 'mob') continue;
+        if (this.time - (e.lastDamageAt || -9) > 6) continue;
+        const d = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z);
+        if (d < best) { best = d; target = e; }
+      }
+    }
+    if (target && target.kind === 'mob' && target.alive) {
+      const pos = target.pos.clone().setY(target.pos.y + 2.15 * target.scale);
+      this.ui.enemyBarAt(pos, this.camera, target.hp / target.maxHp, target.name, true);
+    } else {
+      this.ui.enemyBarAt(null, this.camera, 0, '', false);
+    }
+  }
+
+  _checkGrace(dt) {
+    const p = this.player;
+    let nearAny = false;
+    for (const g of this.world.graces) {
+      g.t += dt;
+      if (g.light) {
+        g.light.intensity = g.baseI * (0.85 + 0.15 * Math.sin(g.t * 3.1) + 0.06 * Math.sin(g.t * 7.7));
+      }
+      if (Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) < 4.2) nearAny = true;
+      if (!g.lit) {
+        const d = Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z);
+        if (d < 3.2) {
+          g.lit = true;
+          this.lastGrace = g;
+          p.flasks = p.maxFlasks;
+          p.hp = p.maxHp;
+          this.ui.updateFlask(p.flasks);
+          this.audio.play('grace', { vol: 0.8 });
+          this.ui.banner('축복을 발견했습니다', g.name, 'grace', 3200);
+          this.ui.objective('성채로 향하는 길을 따라가라');
+          this.vfx.souls(g.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 0xffd98a, 30);
+        }
+      }
+    }
+    this._nearGrace = nearAny;
+  }
+
+  _toggleGraceBtn(on) {
+    const el = document.querySelector('.tbtn.grace');
+    if (el) el.classList.toggle('show', !!on && this.isMobile);
+  }
+
+  tryGraceMenu() {
+    const p = this.player;
+    for (const g of this.world.graces) {
+      const d = Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z);
+      if (d < 4.0) {
+        g.lit = true;
+        this.lastGrace = g;
+        p.flasks = p.maxFlasks;
+        p.hp = p.maxHp;
+        p.stamina = p.maxStamina;
+        p.fp = p.maxFp;
+        p.spawnPoint.copy(g.pos);
+        this.ui.updateFlask(p.flasks);
+        this.ui.setVitals(p.hp, p.maxHp, p.stamina, p.maxStamina);
+        this.audio.play('grace', { vol: 0.6 });
+        this.vfx.souls(g.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 0xffd98a, 22);
+        this.openGraceMenu(g);
+        return;
+      }
+    }
+    this.ui.toast('가까이에 축복이 없다', 1400);
+  }
+
+  render() {
+    this.composer.render();
+  }
+
+  resize() {
+    const w = innerWidth, h = innerHeight;
+    this.camera.aspect = w / h;
+    // 세로 화면에서는 살짝 넓게
+    this.camera.fov = (w / h < 1) ? 70 : 62;
+    this.cameraRig.baseFov = this.camera.fov;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5));
+    this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
+    if (this.bloom) this.bloom.resolution.set(w * 0.6, h * 0.6);
+    this.checkOrientation();
+  }
+
+  _kerb() { /* noop */ }
+
+  checkOrientation() {
+    const portrait = innerHeight > innerWidth * 1.02;
+    const touch = this.isMobile;
+    if (portrait && touch && !this.portraitDismissed) this.ui.portrait(true);
+    else this.ui.portrait(false);
+  }
+}
+
+/* ── boot ────────────────────────────────────────────────────────── */
+const game = new Game();
+window.__GAME__ = game;
+window.__SNAP__ = (mime) => { game.render(); return game.renderer.domElement.toDataURL(mime || 'image/png'); };
+window.__RENDER_MS__ = () => { const t0 = performance.now(); game.render(); return performance.now() - t0; };
+window.addEventListener('error', e => { console.error('RUNTIME', e.message); });
+game.boot().catch(err => {
+  console.error('BOOT FAILED', err);
+  const el = document.getElementById('load-sub');
+  if (el) el.textContent = '불러오기 실패: ' + (err && err.message);
+});

@@ -1,0 +1,888 @@
+/* ══════════════════════════════════════════════════════════════════
+   player.js — 3인칭 소울라이크 컨트롤러
+   · 카메라 기준 이동 + SLERP 회전, 선입력 버퍼(0.22s)
+   · 약공격 3연 콤보 / 강공격 / 구르기(i-frame 0.05~0.42) / 에스트 성배
+   · 애니메이션 클립 미러링(오른팔 스윙 → 무기 든 왼팔) + 절차적 상체 보정
+   ══════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
+import { SlashTrail } from './vfx.js';
+import { normalizeModel } from './util.js';
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _e1 = new THREE.Euler();
+
+const GRAVITY = -22;
+const STEP_UP = 0.62;
+
+export const CLASSES = {
+  knight: {
+    key: 'knight', file: 'Knight_rigged.glb', name: '방랑 기사', en: 'VAGABOND KNIGHT',
+    desc: '균형 잡힌 검과 방패 없는 맨몸. 가장 정직한 소울의 길.',
+    stats: [3, 3, 4], hp: 130, stamina: 110, atk: 1.0, color: 0x9fb6d8, height: 1.78
+  },
+  crystal: {
+    key: 'crystal', file: 'CrystalKnight_rigged.glb', name: '수정 기사', en: 'CRYSTAL KNIGHT',
+    desc: '무거운 수정 대검. 느리지만 한 번의 강타가 전부를 가른다.',
+    stats: [4, 2, 5], hp: 145, stamina: 100, atk: 1.18, color: 0x8fd8e8, height: 1.86
+  },
+  samurai: {
+    key: 'samurai', file: 'CyberSamurai_rigged.glb', name: '유랑 사무라이', en: 'RONIN SAMURAI',
+    desc: '빠른 카타나 연격. 종이처럼 얇은 몸, 칼날 같은 회피.',
+    stats: [2, 5, 3], hp: 112, stamina: 125, atk: 0.9, color: 0xd8b06a, height: 1.8
+  }
+};
+
+/* 오른팔 스윙 클립을 왼팔(무기 손)로 옮긴다.
+   양팔 트랙을 서로 맞바꾸고, 미러링을 위해 Y/Z 사원수 성분과 X 위치를 뒤집는다. */
+function mirrorClipToLeft(clip) {
+  const out = clip.clone();
+  out.name = clip.name + '_L';
+  const map = {
+    'upper_arm.R': 'upper_arm.L', 'forearm.R': 'forearm.L',
+    'hand.R': 'hand.L', 'shoulder.R': 'shoulder.L'
+  };
+  const rev = {};
+  for (const k in map) rev[map[k]] = k;
+  const tracks = [];
+  for (const tr of out.tracks) {
+    const i = tr.name.lastIndexOf('.');
+    if (i < 0) { tracks.push(tr); continue; }
+    const bone = tr.name.substring(0, i), prop = tr.name.substring(i + 1);
+    let target = null;
+    if (map[bone]) target = map[bone];
+    else if (rev[bone]) target = rev[bone];
+    if (target && (prop === 'quaternion' || prop === 'position')) {
+      const nt = tr.clone();
+      nt.name = target + '.' + prop;
+      const v = nt.values;
+      if (prop === 'quaternion') {
+        for (let k = 0; k < v.length; k += 4) { v[k + 1] = -v[k + 1]; v[k + 2] = -v[k + 2]; }
+      } else {
+        for (let k = 0; k < v.length; k += 3) v[k] = -v[k];
+      }
+      tracks.push(nt);
+    } else {
+      tracks.push(tr);
+    }
+  }
+  out.tracks = tracks;
+  return out;
+}
+
+function subclipSec(clip, start, end, name) {
+  const fps = 30;
+  const s = Math.max(0, Math.round(start * fps));
+  const e = Math.max(s + 2, Math.round(end * fps));
+  const c = THREE.AnimationUtils.subclip(clip, name, s, e, fps);
+  c.name = name;
+  return c;
+}
+
+export class Player {
+  constructor(game) {
+    this.game = game;
+    this.root = new THREE.Group();
+    game.scene.add(this.root);
+
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.grounded = true;
+    this.groundY = 0;
+
+    this.classKey = 'knight';
+    this.maxHp = 130; this.hp = 130;
+    this.maxStamina = 110; this.stamina = 110;
+    this.maxFp = 70; this.fp = 70;
+    this.flasks = 4; this.maxFlasks = 4;
+    this.runes = 0;
+    this.atkMul = 1;
+
+    this.state = 'idle';
+    this.stateT = 0;
+    this.attackIndex = 0;
+    this.comboQueued = false;
+    this.hitDone = false;
+    this.buffer = null;          // {act, t}
+    this.invuln = 0;
+    this.staminaDelay = 0;
+    this.moving = false;
+    this.sprinting = false;
+    this.speed = 0;
+    this.speedNorm = 0;
+    this.lockTarget = null;
+    this.dead = false;
+    this.spawnPoint = new THREE.Vector3();
+    this.spawnYaw = 0;
+    this.damageTakenFlash = 0;
+    this.lastSafePos = new THREE.Vector3();
+
+    // vfx
+    this.trail = new SlashTrail(game.scene, 0xcfe4ff, 24);
+    this.trail2 = new SlashTrail(game.scene, 0xffe7c0, 24);
+    this.curTrail = this.trail;
+
+    this.model = null;
+    this.mixer = null;
+    this.bones = {};
+    this.actions = {};
+    this.baseW = { idle: 1, walk: 0 };
+    this.attackAnimT = 0;
+    this.riposteTarget = null;
+    this.parried = 0;
+    this.rollTilt = 0;
+    this.anchor = { base: new THREE.Object3D(), tip: new THREE.Object3D() };
+  }
+
+  async load(key) {
+    const cfg = CLASSES[key] || CLASSES.knight;
+    if (this.model) {
+      this.root.remove(this.model);
+      this.model.traverse(o => { if (o.isMesh) { o.geometry.dispose(); } });
+    }
+    const gltf = await this.game.assets.loadChar(cfg.file);
+    const src = gltf.scene;
+    const model = cloneSkinned(src);
+    model.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        o.frustumCulled = false;
+        if (o.material) {
+          o.material = o.material.clone();
+          o.material.envMapIntensity = 0.85;
+          o.material.metalness = Math.min(1, (o.material.metalness ?? 0.4) * 1.05);
+          o.material.roughness = Math.max(0.25, (o.material.roughness ?? 0.6) * 0.92);
+          o.material.side = THREE.FrontSide;
+        }
+      }
+    });
+    // 원본 GLB는 원점이 골반 → 스켈레톤 높이를 재서 1.78m로 정규화
+    const norm = normalizeModel(model, CLASSES[key].height || 1.78);
+    this.norm = norm;
+    this.model = model;
+    this.root.add(model);
+
+    // bones
+    this.bones = {};
+    const names = ['root', 'hips', 'spine', 'chest', 'neck', 'head',
+      'shoulder.L', 'shoulder.R', 'upper_arm.L', 'upper_arm.R', 'forearm.L', 'forearm.R',
+      'hand.L', 'hand.R', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R'];
+    for (const n of names) {
+      const b = model.getObjectByName(n);
+      if (b) this.bones[n] = b;
+    }
+    this.bonesRest = {};
+    for (const n in this.bones) this.bonesRest[n] = this.bones[n].quaternion.clone();
+
+    // animations
+    this.mixer = new THREE.AnimationMixer(model);
+    const clips = gltf.animations || [];
+    const find = (n) => clips.find(c => c.name.toLowerCase().indexOf(n) >= 0);
+    const idleClip = find('idle') || clips[0];
+    const walkClip = find('walk') || idleClip;
+    const atkClip = find('attack') || idleClip;
+    const roarClip = find('roar') || atkClip;
+
+    this.clips = { idle: idleClip, walk: walkClip, attack: atkClip, roar: roarClip };
+
+    const A = this.actions;
+    A.idle = this.mixer.clipAction(idleClip); A.idle.play(); A.idle.setEffectiveWeight(1);
+    A.walk = this.mixer.clipAction(walkClip); A.walk.play(); A.walk.setEffectiveWeight(0);
+
+    const mirrored = mirrorClipToLeft(atkClip);
+    const d = mirrored.duration || 1.33;
+    const third = d / 3;
+    this.swing = {
+      1: subclipSec(mirrored, 0, third * 1.06, 'swing1'),
+      2: subclipSec(mirrored, third * 1.02, third * 2.08, 'swing2'),
+      3: subclipSec(mirrored, third * 2.04, d, 'swing3')
+    };
+    this.roarClip = roarClip;
+    A.swing1 = this.mixer.clipAction(this.swing[1]);
+    A.swing2 = this.mixer.clipAction(this.swing[2]);
+    A.swing3 = this.mixer.clipAction(this.swing[3]);
+    for (const k of ['swing1', 'swing2', 'swing3']) {
+      A[k].setEffectiveWeight(0);
+      A[k].setLoop(THREE.LoopOnce, 1);
+      A[k].clampWhenFinished = true;
+    }
+    A.idle.setLoop(THREE.LoopRepeat, Infinity);
+    A.walk.setLoop(THREE.LoopRepeat, Infinity);
+
+    // weapon trail anchors (hand → outward along arm)
+    this.lastTrailA = new THREE.Vector3();
+    this.lastTrailB = new THREE.Vector3();
+    return this;
+  }
+
+  /* ── reset ─────────────────────────────────────────────────────── */
+  spawnAt(p, yaw) {
+    this.pos.copy(p);
+    this.pos.y = this.game.world.top(p.x, p.z) + 0.15;
+    this.vel.set(0, 0, 0);
+    this.yaw = this.targetYaw = yaw;
+    this.root.position.copy(this.pos);
+    this.root.rotation.y = yaw;
+    this.hp = this.maxHp;
+    this.stamina = this.maxStamina;
+    this.fp = this.maxFp;
+    this.dead = false;
+    this.state = 'idle';
+    this.stateT = 0;
+    this.invuln = 0;
+    this.lockTarget = null;
+    this.model.rotation.set(0, 0, 0);
+    if (this.norm) this.model.scale.setScalar(this.norm.scale);
+    this.model.position.set(0, this.norm ? this.norm.baseY : 0, 0);
+    this.lastSafePos.copy(this.pos);
+  }
+
+  get forward() { return _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
+
+  /* ── input intent helpers ──────────────────────────────────────── */
+  pushBuffer(act) { this.buffer = { act, t: 0.24 }; }
+  consumeBuffer(act) {
+    if (this.buffer && (this.buffer.act === act || !act)) { const a = this.buffer.act; this.buffer = null; return a; }
+    return null;
+  }
+
+  canAct() {
+    return !this.dead && this.state !== 'roll' && this.state !== 'hurt';
+  }
+
+  /* ── main update ───────────────────────────────────────────────── */
+  update(dt, input, camYaw) {
+    const world = this.game.world;
+    if (this.dead) { this.updateDead(dt); return; }
+    if (this.buffer) { this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null; }
+    this.stateT += dt;
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.damageTakenFlash = Math.max(0, this.damageTakenFlash - dt);
+
+    // ── intent
+    const iv = input.move;                       // {x,y} -1..1 (screen)
+    let mx = iv.x, mz = iv.y;
+    const mag = Math.min(1, Math.hypot(mx, mz));
+    this.sprinting = input.sprint && mag > 0.55 && this.stamina > 1 &&
+      (this.state === 'idle' || this.state === 'move' || this.state === 'sprint');
+
+    // camera-relative direction
+    let dirX = 0, dirZ = 0;
+    if (mag > 0.06) {
+      const s = Math.sin(camYaw), c = Math.cos(camYaw);
+      dirX = mx * c + mz * s;
+      dirZ = -mx * s + mz * c;
+      const l = Math.hypot(dirX, dirZ) || 1;
+      dirX /= l; dirZ /= l;
+    }
+
+    this.moving = mag > 0.06;
+
+    // ── state actions
+    switch (this.state) {
+      case 'idle': case 'move': case 'sprint':
+        this.groundMove(dt, dirX, dirZ, mag, world);
+        if (input.attackLight) { this.pushBuffer('light'); }
+        if (input.attackHeavy) { this.pushBuffer('heavy'); }
+        if (input.roll) { this.pushBuffer('roll'); }
+        if (input.flask) { this.pushBuffer('flask'); }
+        if (input.parry) { this.pushBuffer('parry'); }
+        if (input.ash) { this.pushBuffer('ash'); }
+        if (input.riposte) { this.pushBuffer('light'); }
+        this.tryStartAction();
+        break;
+
+      case 'attack':
+        this.updateAttack(dt, dirX, dirZ, mag, input);
+        break;
+
+      case 'roll':
+        this.updateRoll(dt, dirX, dirZ);
+        break;
+
+      case 'flask':
+        this.updateFlask(dt, dirX, dirZ);
+        break;
+
+      case 'hurt':
+        this.updateHurt(dt);
+        break;
+
+      case 'parry':
+        this.updateParry(dt);
+        break;
+
+      case 'parrySuccess':
+        this.vel.multiplyScalar(1 - Math.min(1, 8 * dt));
+        if (this.stateT > 0.42) { this.state = 'idle'; this.stateT = 0; const b0 = this.buffer; if (b0 && b0.act === 'light') { this.buffer = null; this.tryRiposte(); } }
+        break;
+
+      case 'ash':
+        this.updateAsh(dt);
+        break;
+
+      case 'riposte':
+        this.vel.multiplyScalar(1 - Math.min(1, 10 * dt));
+        if (this.stateT > 0.75) { this.state = 'idle'; this.stateT = 0; }
+        break;
+    }
+
+    // ── FP regen
+    if (this.fp < this.maxFp) {
+      this.fp = Math.min(this.maxFp, this.fp + 3.2 * dt);
+      if (!this._fpui || this.game.time - this._fpui > 0.2) { this._fpui = this.game.time; this.game.ui.updateFp(this.fp, this.maxFp); }
+    }
+
+    // ── stamina regen
+    this.staminaDelay = Math.max(0, this.staminaDelay - dt);
+    if (this.staminaDelay <= 0 && this.state !== 'attack' && this.state !== 'roll' && !this.sprinting) {
+      this.stamina = Math.min(this.maxStamina, this.stamina + 30 * dt);
+    }
+    if (this.sprinting && mag > 0.1) {
+      this.stamina -= 15 * dt;
+      if (this.stamina <= 0) { this.stamina = 0; this.sprinting = false; }
+    }
+
+    // ── facing
+    if (this.lockTarget && this.lockTarget.alive && (this.state === 'attack' || this.state === 'flask')) {
+      _v2.copy(this.lockTarget.pos).sub(this.pos);
+      this.targetYaw = Math.atan2(_v2.x, _v2.z);
+    } else if (this.moving && this.state !== 'attack' && this.state !== 'roll') {
+      this.targetYaw = Math.atan2(dirX, dirZ);
+    }
+    const turnRate = (this.state === 'attack') ? 5.0 : (this.state === 'roll' ? 6.5 : 13.0);
+    let dyaw = this.targetYaw - this.yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    this.yaw += dyaw * Math.min(1, turnRate * dt);
+    this.root.rotation.y = this.yaw;
+
+    // ── vertical
+    this.applyGravity(dt, world);
+
+    // ── animation
+    this.updateAnim(dt, mag);
+    this.root.position.copy(this.pos);
+  }
+
+  /* ── locomotion ────────────────────────────────────────────────── */
+  groundMove(dt, dirX, dirZ, mag, world) {
+    const targetSpeed = mag * (this.sprinting ? 6.9 : 4.15);
+    const accel = this.grounded ? 34 : 10;
+    const vx = dirX * targetSpeed, vz = dirZ * targetSpeed;
+    this.vel.x += (vx - this.vel.x) * Math.min(1, accel * dt);
+    this.vel.z += (vz - this.vel.z) * Math.min(1, accel * dt);
+    if (mag < 0.06) {
+      const f = Math.min(1, 26 * dt);
+      this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    }
+    this.moveWithCollision(dt, world);
+    this.state = (mag > 0.1) ? (this.sprinting ? 'sprint' : 'move') : 'idle';
+    this.stateT = 0;
+  }
+
+  moveWithCollision(dt, world) {
+    const p = this.pos;
+    const nx = p.x + this.vel.x * dt;
+    const nz = p.z + this.vel.z * dt;
+    const feet = p.y;
+    const gcur = world.ground(p.x, p.z, p.y);
+    // slope / step check
+    const gh = world.ground(nx, nz, p.y);
+    let blocked = false;
+    if (gh > -9) {
+      if (gh - feet > STEP_UP) blocked = true;
+      if (this.grounded && gh - gcur > 0.72) blocked = true;
+    }
+    if (!blocked && !world.isBlocked(nx, nz, feet)) {
+      p.x = nx; p.z = nz;
+    } else {
+      // slide along X
+      if (!world.isBlocked(nx, p.z, feet) && world.ground(nx, p.z, feet) - feet <= STEP_UP) { p.x = nx; this.vel.z *= 0.5; }
+      else if (!world.isBlocked(p.x, nz, feet) && world.ground(p.x, nz, feet) - feet <= STEP_UP) { p.z = nz; this.vel.x *= 0.5; }
+      else { this.vel.x *= 0.2; this.vel.z *= 0.2; }
+    }
+    // world bounds
+    const b = world.bounds;
+    p.x = Math.max(b.minX + 2, Math.min(b.maxX - 2, p.x));
+    p.z = Math.max(b.minZ + 2, Math.min(b.maxZ - 2, p.z));
+    world.resolve(p, 0.42, p.y);
+  }
+
+  applyGravity(dt, world) {
+    const g = world.ground(this.pos.x, this.pos.z, this.pos.y);
+    if (this.pos.y <= g + 0.08 && this.vel.y <= 0.2) {
+      this.pos.y = g;
+      this.vel.y = 0;
+      this.grounded = true;
+      this.lastSafePos.copy(this.pos);
+    } else {
+      this.vel.y += GRAVITY * dt;
+      this.pos.y += this.vel.y * dt;
+      this.grounded = false;
+      if (this.pos.y < g) { this.pos.y = g; this.vel.y = 0; this.grounded = true; }
+    }
+    if (this.pos.y < -12) this.kill('추락');
+  }
+
+  /* ── actions ───────────────────────────────────────────────────── */
+  tryStartAction() {
+    const b = this.buffer;
+    if (!b) return;
+    if (b.act === 'roll' && this.stamina >= 18) {
+      this.buffer = null;
+      this.startRoll();
+    } else if (b.act === 'light' && this.stamina >= 14) {
+      this.buffer = null;
+      if (this.game.findRiposteTarget(this.pos, this.yaw, 3.4)) { this.tryRiposte(); return; }
+      this.startAttack(1);
+    } else if (b.act === 'heavy' && this.stamina >= 30) {
+      this.buffer = null;
+      this.startAttack(3, true);
+    } else if (b.act === 'flask' && this.flasks > 0 && this.hp < this.maxHp) {
+      this.buffer = null;
+      this.startFlask();
+    } else if (b.act === 'parry') {
+      this.buffer = null;
+      this.startParry();
+    } else if (b.act === 'ash' && this.stamina >= 22 && this.fp >= 20) {
+      this.buffer = null;
+      this.startAsh();
+    }
+  }
+
+  /* ── 패링 ──────────────────────────────────────────────────────── */
+  startParry() {
+    this.state = 'parry';
+    this.stateT = 0;
+    this.parryWindow = 0.24;
+    this.stamina = Math.max(0, this.stamina - 6);
+    this.staminaDelay = 0.4;
+    this.vel.multiplyScalar(0.2);
+    this.audioFlash = 0;
+    this.game.audio.play('swing', { vol: 0.22, rate: 1.5 });
+  }
+
+  isParryActive() {
+    return this.state === 'parry' && this.stateT >= 0.02 && this.stateT <= this.parryWindow;
+  }
+
+  onParry(enemy) {
+    this.state = 'parrySuccess';
+    this.stateT = 0;
+    this.invuln = 0.55;
+    this.parried = 0.6;
+    this.game.slowmo(0.32, 0.42);
+    this.game.cameraRig.shake(0.7, 0.32);
+    this.game.cameraRig.fovPunch(6);
+    const p = this.pos.clone().setY(this.pos.y + 1.25);
+    this.game.vfx.spark(p, null, 0xffe6a0, 46, 1.8);
+    this.game.vfx.ring(this.pos.clone().setY(this.pos.y + 0.05), 0.4, 4.2, 0.5, 0xffd27a, 0.95);
+    this.game.vfx.flashAt(p, 0xffd08a, 34, 0.2);
+    this.game.audio.play('counter', { vol: 1.0, rate: 0.9 });
+    this.game.audio.play('hitHeavy', { vol: 0.8, rate: 0.7 });
+    this.game.ui.toast('패링 성공 — 치명타의 기회', 1400);
+    enemy.enterStagger(2.6);
+    enemy.riposteUntil = this.game.time + 3.0;
+  }
+
+  /* ── 전회(Ash of War) ─────────────────────────────────────────── */
+  startAsh() {
+    this.state = 'ash';
+    this.stateT = 0;
+    this.stamina = Math.max(0, this.stamina - 22);
+    this.fp = Math.max(0, this.fp - 20);
+    this.staminaDelay = 0.7;
+    this.vel.multiplyScalar(0.1);
+    this.ashFired = false;
+    this.curTrail = this.trail2;
+    this.game.audio.play('charge', { vol: 0.7, rate: 1.1 });
+    this.game.ui.updateFp(this.fp, this.maxFp);
+  }
+
+  /* ── 치명타 ───────────────────────────────────────────────────── */
+  tryRiposte() {
+    const t = this.game.findRiposteTarget(this.pos, this.yaw, 3.2);
+    if (!t) return false;
+    this.state = 'riposte';
+    this.stateT = 0;
+    this.riposteTarget = t;
+    t.riposteUntil = 0;
+    this.invuln = 1.2;
+    _v2.copy(t.pos).sub(this.pos); _v2.y = 0;
+    this.yaw = this.targetYaw = Math.atan2(_v2.x, _v2.z);
+    this.game.hitstop(0.16);
+    const dmg = Math.round(150 * this.atkMul);
+    const hp = new THREE.Vector3(t.pos.x, t.pos.y + 1.3 * (t.norm ? 1 : 1), t.pos.z);
+    this.game.cameraRig.shake(0.85, 0.5);
+    this.game.cameraRig.fovPunch(9);
+    this.game.vfx.spark(hp, _v2, 0xffd48a, 60, 2.2);
+    this.game.vfx.blood(hp, _v2, 24);
+    this.game.vfx.flashAt(hp, 0xffc070, 46, 0.22);
+    this.game.audio.play('hitFinish', { vol: 1.0, rate: 0.85 });
+    this.game.audio.play('slashHeavy', { vol: 0.8, rate: 0.8 });
+    this.game.ui.popDamage(dmg);
+    t.takeDamage(dmg, { heavy: true, poise: 999 }, this.pos);
+    this.game.hitstop(0.12);
+    return true;
+  }
+
+  startAttack(idx, heavy = false) {
+    this.state = 'attack';
+    this.stateT = 0;
+    this.attackIndex = idx;
+    this.heavy = heavy;
+    this.hitDone = false;
+    this.comboWindow = false;
+    this.stamina = Math.max(0, this.stamina - (heavy ? 30 : 14));
+    this.staminaDelay = 0.55;
+    const a = this.actions['swing' + idx];
+    if (a) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(k === 'swing' + idx ? 1 : 0);
+      a.reset();
+      a.setEffectiveTimeScale(heavy ? 0.78 : (idx === 3 ? 0.92 : 1.06));
+      a.setEffectiveWeight(1);
+      a.play();
+    }
+    this.attackDur = (this.swing[idx] ? this.swing[idx].duration : 0.7) / (heavy ? 0.78 : (idx === 3 ? 0.92 : 1.06));
+    this.hitAt = this.attackDur * (heavy ? 0.52 : 0.42);
+    this.comboAt = this.attackDur * 0.55;
+    this.endAt = this.attackDur * 0.82;
+    // lunge
+    _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const lunge = heavy ? 2.4 : 1.7;
+    this.vel.x = _v1.x * lunge;
+    this.vel.z = _v1.z * lunge;
+    this.curTrail = heavy ? this.trail2 : this.trail;
+    this.curTrail.begin();
+    this.trailIntensity = 1;
+    this.game.audio.play(heavy ? 'slashHeavy' : 'slash', { vol: heavy ? 0.8 : 0.55, rate: 0.9 + Math.random() * 0.2 });
+  }
+
+  updateAttack(dt, dirX, dirZ, mag, input) {
+    const t = this.stateT;
+    // friction
+    const f = Math.min(1, 7 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    // allow small steering
+    if (this.lockTarget) {
+      _v2.copy(this.lockTarget.pos).sub(this.pos);
+      const d = Math.hypot(_v2.x, _v2.z) || 1;
+      this.vel.x += (_v2.x / d) * 3.5 * dt;
+      this.vel.z += (_v2.z / d) * 3.5 * dt;
+    }
+    this.moveWithCollision(dt, this.game.world);
+    this.game.world.resolve(this.pos, 0.42, this.pos.y);
+
+    // trail sampling
+    if (t < this.attackDur * 0.75) this.sampleTrail();
+
+    // hit
+    if (!this.hitDone && t >= this.hitAt) {
+      this.hitDone = true;
+      this.doSwingHit();
+    }
+
+    // buffered combo
+    if (input.attackLight) this.pushBuffer('light');
+    if (input.attackHeavy) this.pushBuffer('heavy');
+    if (input.roll) this.pushBuffer('roll');
+    if (input.parry) this.pushBuffer('parry');
+
+    if (t >= this.endAt) {
+      if (this.buffer && this.buffer.act === 'light' && this.stamina >= 14) {
+        this.buffer = null;
+        this.startAttack(this.attackIndex === 1 ? 2 : 3);
+        return;
+      }
+      if (this.buffer && this.buffer.act === 'roll' && this.stamina >= 18) {
+        this.buffer = null; this.startRoll(); return;
+      }
+      if (this.buffer && this.buffer.act === 'heavy' && this.stamina >= 30) {
+        this.buffer = null; this.startAttack(3, true); return;
+      }
+      this.endAttack();
+    }
+  }
+
+  endAttack() {
+    this.state = 'idle';
+    this.stateT = 0;
+    this.curTrail.end();
+    for (const k of ['swing1', 'swing2', 'swing3']) {
+      this.actions[k].fadeOut(0.16);
+    }
+  }
+
+  doSwingHit() {
+    const heavy = this.heavy;
+    const range = heavy ? 3.3 : 2.75;
+    const arc = heavy ? 1.5 : 1.25;   // radians half-angle
+    const dmg = (heavy ? 46 : (this.attackIndex === 3 ? 30 : 22)) * this.atkMul;
+    const dir = _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const origin = _v3.copy(this.pos);
+    const hits = this.game.hitEnemies(origin, dir, range, arc, dmg, {
+      heavy, poise: heavy ? 42 : (this.attackIndex === 3 ? 18 : 11),
+      knock: heavy ? 1.6 : 0.6
+    });
+    // camera kick
+    this.game.cameraRig.shake(heavy ? 0.62 : 0.3, 0.22);
+    this.game.cameraRig.fovPunch(heavy ? 5 : 2.4);
+    if (hits > 0) {
+      this.game.hitstop(heavy ? 0.085 : 0.062);
+    } else {
+      // whiff sound of air
+      this.game.audio.play('swing', { vol: 0.18, rate: 1.2 });
+    }
+  }
+
+  sampleTrail() {
+    const hand = this.bones['hand.L'], sh = this.bones['upper_arm.L'];
+    if (!hand || !sh) return;
+    this.root.updateMatrixWorld(true);
+    _v2.setFromMatrixPosition(hand.matrixWorld);
+    _v3.setFromMatrixPosition(sh.matrixWorld);
+    // tip: outward along forearm
+    const dx = _v2.x - _v3.x, dy = _v2.y - _v3.y, dz = _v2.z - _v3.z;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    this.lastTrailA.set(_v2.x + (dx / l) * 0.25, _v2.y + (dy / l) * 0.25, _v2.z + (dz / l) * 0.25);
+    this.lastTrailB.set(_v2.x + (dx / l) * 1.35, _v2.y + (dy / l) * 1.35, _v2.z + (dz / l) * 1.35);
+    this.curTrail.push(this.lastTrailA, this.lastTrailB);
+  }
+
+  updateParry(dt) {
+    const f = Math.min(1, 10 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.grounded && this.applyGravity(dt, this.game.world);
+    if (this.stateT > 0.5) { this.state = 'idle'; this.stateT = 0; }
+    // 가드 자세: 왼팔을 가슴 앞으로
+    if (this.bones['upper_arm.L']) {
+      const k = Math.min(1, this.stateT / 0.08) * (1 - Math.min(1, Math.max(0, (this.stateT - 0.3) / 0.2)));
+      _q1.setFromEuler(_e1.set(-0.55 * k, 0.5 * k, -0.25 * k));
+      this.bones['upper_arm.L'].quaternion.multiply(_q1);
+      if (this.bones['forearm.L']) {
+        _q1.setFromEuler(_e1.set(-1.25 * k, 0, 0));
+        this.bones['forearm.L'].quaternion.multiply(_q1);
+      }
+    }
+  }
+
+  updateAsh(dt) {
+    const f = Math.min(1, 9 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.moveWithCollision(dt, this.game.world);
+    if (!this.ashFired && this.stateT > 0.3) {
+      this.ashFired = true;
+      const dir = _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      this.game.spawnAshWave(this.pos, dir, this.atkMul);
+      this.game.cameraRig.shake(0.5, 0.3);
+      this.game.cameraRig.fovPunch(5);
+      this.game.hitstop(0.05);
+    }
+    if (this.stateT > 0.62) { this.state = 'idle'; this.stateT = 0; }
+  }
+
+  /* ── roll ──────────────────────────────────────────────────────── */
+  startRoll() {
+    this.state = 'roll';
+    this.stateT = 0;
+    this.stamina = Math.max(0, this.stamina - 18);
+    this.staminaDelay = 0.6;
+    this.invuln = 0.42;
+    this.rollDir = _v2.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).clone();
+    // direction from input if any
+    this.rollSpeed = 7.6;
+    this.vel.x = this.rollDir.x * this.rollSpeed;
+    this.vel.z = this.rollDir.z * this.rollSpeed;
+    this.rollTilt = 0;
+    this.game.audio.play('dash', { vol: 0.55, rate: 0.95 + Math.random() * 0.1 });
+    this.game.vfx.dustBurst(this.pos, 12, 1.2, 0.42);
+    this.curTrail.end();
+  }
+
+  updateRoll(dt, dirX, dirZ) {
+    const t = this.stateT;
+    const k = Math.min(1, t / 0.55);
+    const sp = this.rollSpeed * (1 - k) * (1 - k) + 1.2;
+    // steering during roll (first 60%)
+    if (t < 0.34) {
+      if (Math.hypot(dirX, dirZ) > 0.2) {
+        this.targetYaw = Math.atan2(dirX, dirZ);
+        this.rollDir.x += dirX * dt * 3.2; this.rollDir.z += dirZ * dt * 3.2;
+        const l = Math.hypot(this.rollDir.x, this.rollDir.z) || 1;
+        this.rollDir.x /= l; this.rollDir.z /= l;
+      }
+    }
+    this.vel.x = this.rollDir.x * sp;
+    this.vel.z = this.rollDir.z * sp;
+    this.moveWithCollision(dt, this.game.world);
+
+    // visual tumble
+    const p = Math.min(1, t / 0.52);
+    this.rollTilt = p * Math.PI * 2;
+    this.model.rotation.x = -this.rollTilt * 0.92;
+    this.model.position.y = this.norm.baseY - Math.sin(p * Math.PI) * 0.32;
+    if (t > 0.1 && t < 0.2) this.game.vfx.dustBurst(this.pos, 5, 0.8, 0.5);
+
+    if (t >= 0.58) {
+      this.model.rotation.x = 0;
+      this.model.position.y = this.norm.baseY;
+      this.state = 'idle';
+      this.stateT = 0;
+      const b = this.buffer;
+      if (b && b.act === 'light' && this.stamina >= 14) { this.buffer = null; this.startAttack(1); return; }
+      if (b && b.act === 'roll' && this.stamina >= 18) { this.buffer = null; this.startRoll(); return; }
+      if (b && b.act === 'flask' && this.flasks > 0) { this.buffer = null; this.startFlask(); return; }
+    }
+  }
+
+  /* ── estus ─────────────────────────────────────────────────────── */
+  startFlask() {
+    this.state = 'flask';
+    this.stateT = 0;
+    this.flasks--;
+    this.healed = false;
+    this.game.audio.play('estus', { vol: 0.7 });
+    this.game.ui.updateFlask(this.flasks);
+  }
+
+  updateFlask(dt, dirX, dirZ) {
+    const f = Math.min(1, 8 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.moveWithCollision(dt, this.game.world);
+    if (!this.healed && this.stateT > 0.42) {
+      this.healed = true;
+      const heal = Math.round(this.maxHp * 0.58);
+      this.hp = Math.min(this.maxHp, this.hp + heal);
+      this.game.ui.hpFlash(true);
+      this.game.audio.play('grace', { vol: 0.35 });
+    }
+    if (this.stateT >= 1.05) { this.state = 'idle'; this.stateT = 0; }
+  }
+
+  /* ── damage / death ────────────────────────────────────────────── */
+  takeDamage(dmg, fromPos, opts = {}) {
+    if (this.dead || this.invuln > 0 || this.state === 'riposte') {
+      if (this.invuln > 0 && !opts.silent) this.game.audio.play('counter', { vol: 0.25 });
+      return false;
+    }
+    this.hp -= dmg;
+    this.staminaDelay = 0.9;
+    this.damageTakenFlash = 0.35;
+    this.game.ui.hpFlash(false);
+    this.game.cameraRig.shake(opts.heavy ? 0.55 : 0.32, 0.3);
+    this.game.audio.play('hurt', { vol: 0.7, rate: 0.95 + Math.random() * 0.15 });
+    this.game.vfx.blood(this.pos.clone().setY(this.pos.y + 1.2), null, 8);
+    if (this.hp <= 0) { this.hp = 0; this.kill(); return true; }
+    // interrupt if light attack
+    if (!opts.noStun) {
+      this.state = 'hurt';
+      this.stateT = 0;
+      this.hurtDur = opts.heavy ? 0.62 : 0.34;
+      this.model.rotation.x = 0;
+      this.curTrail.end();
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].fadeOut(0.1);
+      if (fromPos) {
+        _v2.copy(this.pos).sub(fromPos); _v2.y = 0; _v2.normalize();
+        this.vel.x = _v2.x * 3.4; this.vel.z = _v2.z * 3.4;
+      }
+    }
+    return true;
+  }
+
+  updateHurt(dt) {
+    const f = Math.min(1, 9 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.moveWithCollision(dt, this.game.world);
+    if (this.stateT >= this.hurtDur) { this.state = 'idle'; this.stateT = 0; }
+  }
+
+  kill(reason) {
+    if (this.dead) return;
+    this.dead = true;
+    this.state = 'dead';
+    this.hp = 0;
+    this.model.rotation.x = 0;
+    this.game.onPlayerDeath(reason);
+  }
+
+  updateDead(dt) {
+    // collapse
+    const t = (this._deadT = (this._deadT || 0) + dt);
+    const k = Math.min(1, t / 0.7);
+    this.model.rotation.x = -k * Math.PI * 0.46;
+    this.model.position.y = (this.norm ? this.norm.baseY : 0) - k * 0.72;
+    this.pos.y = Math.max(this.pos.y, this.game.world.ground(this.pos.x, this.pos.z, this.pos.y + 2));
+  }
+
+  revive() {
+    this._deadT = 0;
+    this.model.rotation.set(0, 0, 0);
+    this.model.position.set(0, 0, 0);
+  }
+
+  /* ── animation blend ──────────────────────────────────────────── */
+  updateAnim(dt, mag) {
+    const A = this.actions;
+    if (!this.mixer) return;
+    const spd = Math.hypot(this.vel.x, this.vel.z);
+    const target = Math.min(1, spd / 4.15);
+    this.speedNorm += (target - this.speedNorm) * Math.min(1, 9 * dt);
+
+    const attacking = this.state === 'attack';
+    const rolling = this.state === 'roll';
+    const baseW = attacking || rolling ? 0.12 : 1.0;
+    const w = this.speedNorm;
+    A.idle.setEffectiveWeight((1 - w) * baseW);
+    A.walk.setEffectiveWeight(w * baseW);
+    A.walk.setEffectiveTimeScale(Math.max(0.65, this.sprinting ? 1.45 : 1.0) * (0.75 + spd / 5.5));
+
+    if (this.state === 'flask') {
+      // upper-body reach: keep anim, add small nod
+      this.applyPoseOffsets('flask');
+    } else if (this.state === 'hurt') {
+      this.applyPoseOffsets('hurt');
+    }
+
+    this.mixer.update(dt);
+
+    // procedural upper-body overlay (additive)
+    if (this.state === 'attack') {
+      const k = this.stateT / this.attackDur;
+      const p = Math.min(1, k / 0.55);
+      const tw = (this.attackIndex === 2 ? -1 : 1) * (this.heavy ? 1.4 : 1.0);
+      const lean = Math.sin(Math.min(1, p) * Math.PI) * 0.22 * tw;
+      const spine = this.bones['spine'];
+      if (spine) {
+        _q1.setFromEuler(_e1.set(lean * 0.4, lean, 0));
+        spine.quaternion.multiply(_q1);
+      }
+      const root = this.bones['root'];
+      if (root) {
+        _q1.setFromEuler(_e1.set(0, -lean * 0.5, 0));
+        root.quaternion.multiply(_q1);
+      }
+    }
+  }
+
+  applyPoseOffsets(kind) {
+    const b = this.bones;
+    if (!b.chest) return;
+    if (kind === 'hurt') {
+      const k = Math.min(1, this.stateT / 0.2);
+      _q1.setFromEuler(_e1.set(-0.25 * (1 - k), 0, 0.1 * (1 - k)));
+      b.chest.quaternion.multiply(_q1);
+    } else if (kind === 'flask') {
+      const k = Math.min(1, this.stateT / 0.35);
+      _q1.setFromEuler(_e1.set(0.12 * k, 0, 0));
+      b.chest.quaternion.multiply(_q1);
+      if (b.head) { _q1.setFromEuler(_e1.set(-0.3 * k, 0, 0)); b.head.quaternion.multiply(_q1); }
+    }
+  }
+}
