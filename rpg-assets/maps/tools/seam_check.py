@@ -11,7 +11,7 @@ Usage
 
   # 2) check two tiles that are meant to sit next to each other
   python3 seam_check.py region01_ruined_citadel.glb region02_xxx.glb \
-          --offset2 0 0 -120 --border z=-60
+          --offset2 0 0 120
 
 Exit code 0 = seam OK, 1 = seam problem.
 
@@ -123,10 +123,57 @@ def nearest_grid(pts, cell=1.0):
     return grid
 
 
+def _dedupe(xs, tol=1e-3):
+    """the exporter splits border vertices at material / normal seams, so the same
+    surface height can appear several times in one column — collapse those."""
+    out = []
+    for v in sorted(xs):
+        if not out or abs(v - out[-1]) > tol:
+            out.append(v)
+    return out
+
+
+def _match_sets(ya, yb, tol):
+    """Match the surfaces (terrain, road lip, ...) of one border column.
+
+    A border column can carry more than one surface height: the bare terrain on the
+    profile and the road ribbon 0.06 m above it.  Comparing every height of one tile
+    with every height of the other would report that road lip as a seam error, so each
+    surface is paired with its nearest counterpart instead.  Returns
+    (worst residual of a matched pair, number of surfaces left without a counterpart).
+    """
+    ya = _dedupe(ya)
+    yb = _dedupe(yb)
+    used = [False] * len(yb)
+    worst = 0.0
+    unmatched = 0
+    for y in ya:
+        best, bi = None, -1
+        for i, v in enumerate(yb):
+            if used[i]:
+                continue
+            d = abs(v - y)
+            if best is None or d < best:
+                best, bi = d, i
+        if best is None or best > tol:
+            unmatched += 1
+        else:
+            used[bi] = True
+            worst = max(worst, best)
+    unmatched += sum(1 for u in used if not u)
+    return worst, unmatched
+
+
 def compare_borders(a, b, axis, value_a, value_b, off_b):
-    """compare heights of the two tiles' surfaces on their shared border line"""
+    """compare the surface heights the two tiles present on their shared border line
+
+    `value_a` is tile1's border plane in tile1 coordinates; `value_b` is tile2's border
+    plane in *tile2* coordinates, so it is shifted by the tile offset before sampling
+    (tile2's vertices already carry that offset).
+    """
+    k = 0 if axis == "x" else 2
     pa = border_points(a, axis, value_a)
-    pb = border_points(b, axis, value_b)
+    pb = border_points(b, axis, value_b + off_b[k])
     if not pa or not pb:
         return None
     # map both onto the shared line: use the along-border coordinate (x or z)
@@ -134,15 +181,18 @@ def compare_borders(a, b, axis, value_a, value_b, off_b):
     ga = {}
     for v in pa:
         ga.setdefault(round(v[idx] * 2), []).append(v[1])
-    worst = 0.0
-    matched = 0
+    gb = {}
     for v in pb:
-        key = round(v[idx] * 2)
-        if key in ga:
-            matched += 1
-            for y in ga[key]:
-                worst = max(worst, abs(y - v[1]))
-    return {"matched_samples": matched, "max_dy": round(worst, 4)}
+        gb.setdefault(round(v[idx] * 2), []).append(v[1])
+    keys = sorted(set(ga) & set(gb))
+    worst = 0.0
+    unmatched = 0
+    for key in keys:
+        w, u = _match_sets(ga[key], gb[key], TOL)
+        worst = max(worst, w)
+        unmatched += u
+    return {"matched_samples": len(keys), "max_dy": round(worst, 4),
+            "unmatched_surfaces": unmatched}
 
 
 def main():
@@ -192,11 +242,26 @@ def main():
                 print("  shared edge %s: one side has no border vertices" % axis)
                 ok = False
                 continue
-            status = "OK" if r["max_dy"] <= TOL else "FAIL"
-            if r["max_dy"] > TOL:
+            status = "OK" if (r["max_dy"] <= TOL and not r["unmatched_surfaces"]) else "FAIL"
+            if status == "FAIL":
                 ok = False
-            print("  shared edge %s=%s : %d samples, max delta Y = %.4f m -> %s"
-                  % (axis, va, r["matched_samples"], r["max_dy"], status))
+            print("  shared edge %s=%s : %d columns, max delta Y = %.4f m, unmatched surfaces %d -> %s"
+                  % (axis, va, r["matched_samples"], r["max_dy"], r["unmatched_surfaces"], status))
+        # also check tile2's own borders against the shared profile in world space
+        print("  tile2 border profile (world space):")
+        for axis, val, label in (("x", HALF, "x=+60"), ("x", -HALF, "x=-60"),
+                                 ("z", HALF, "z=+60"), ("z", -HALF, "z=-60")):
+            wv = val + off[0] if axis == "x" else val + off[2]
+            res, n = check_profile(v2, axis, wv)
+            if res is None:
+                print("    %-6s : no vertices on this border" % label)
+                ok = False
+                continue
+            dev, cnt, bad = res
+            status = "OK" if dev <= TOL else "FAIL"
+            if dev > TOL:
+                ok = False
+            print("    %-6s : %5d verts, max |y-profile| = %.4f m -> %s" % (label, cnt, dev, status))
 
     print("\nRESULT:", "SEAM OK" if ok else "SEAM PROBLEM")
     return 0 if ok else 1
