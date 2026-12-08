@@ -814,6 +814,14 @@
         "max_delta_y_m": 0.0,
         "unmatched_surfaces": 0,
         "date": "2026-12-09"
+      },
+      {
+        "command": "python3 tools/seam_check.py region01_ruined_citadel.glb region03_grand_cathedral.glb --offset2 0 0 -120",
+        "result": "RESULT: SEAM OK",
+        "columns": 81,
+        "max_delta_y_m": 0.0,
+        "unmatched_surfaces": 0,
+        "date": "2026-12-09"
       }
     ]
   },
@@ -1493,6 +1501,21 @@
   },
   "regions": [
     {
+      "id": "region03",
+      "name": "대성당 왕좌의 회랑 · Grand Cathedral",
+      "file": "region03_grand_cathedral.glb",
+      "preview": "region03_preview.png",
+      "grid_offset": [
+        0.0,
+        0.0,
+        -120.0
+      ],
+      "tile_index": [
+        0,
+        -1
+      ]
+    },
+    {
       "id": "region01",
       "name": "중세 폐허 성채 · Ruined Citadel",
       "file": "region01_ruined_citadel.glb",
@@ -1524,13 +1547,548 @@
     }
   ],
   "grid": {
-    "layout": "1 column x 2 rows, north=region01",
+    "layout": "1 column x 3 rows, north=region03",
     "row_0": [
-      "region01"
+      "region03"
     ],
     "row_1": [
+      "region01"
+    ],
+    "row_2": [
       "region02"
     ],
     "placement_rule": "이웃 구역은 region 의 grid_offset 만큼 이동시켜 배치한다 (회전 없음)"
+  },
+  "region03": {
+    "id": "region03",
+    "name": "대성당 왕좌의 회랑 · Grand Cathedral",
+    "file": "region03_grand_cathedral.glb",
+    "preview": "region03_preview.png",
+    "combined_preview": "combined_r1_r3_preview.png",
+    "biome": "중세 다크 판타지 · 고딕 대성당과 대계단",
+    "tile_index": [
+      0,
+      -1
+    ],
+    "grid_offset": [
+      0.0,
+      0.0,
+      -120.0
+    ],
+    "attached_to": {
+      "region": "region01",
+      "border": "NORTH",
+      "neighbor_offset": [
+        0.0,
+        0.0,
+        120.0
+      ],
+      "note": "region01 의 NORTH 소켓(z=-60)에 region03 의 SOUTH 소켓이 정확히 맞물린다"
+    },
+    "border_profile": {
+      "formula_gltf": "y = 2.0 + 3.0 * smoothstep((60 - z) / 120),  smoothstep(t)=t*t*(3-2t), t clamp 0..1",
+      "note": "공유 프로파일을 월드 좌표로 평가하면 이 타일은 z_gltf <= -60 이므로 (60 - z)/120 >= 1, smoothstep 이 1 로 클램프되어 네 경계 모두 y = 5.0 이다. region01 의 북쪽 경계도 5.0 이라 이음매가 0 이다. 지형 정점은 경계에서 6 m apron 안쪽까지 위 값에 C1(기울기 0)으로 수렴한다.",
+      "border_values_world": {
+        "x=-60": 5.0,
+        "x=+60": 5.0,
+        "z_gltf=-60 (region01 쪽)": 5.0,
+        "z_gltf=-180 (북쪽)": 5.0
+      },
+      "verified_max_deviation_m": 0.06,
+      "verified_note": "0.06 m 는 경계를 지나는 도로면(지면 +0.06 m)의 립이며 1구역과 동일 값이다",
+      "sampling_step_m": 1.5
+    },
+    "road_standard": {
+      "width_m": 6.0,
+      "surface_offset_m": 0.06,
+      "border_flush": true,
+      "crossing": [
+        "SOUTH (x=0, z=-60) -> 예배당 대계단으로 오르는 6 m 돌길",
+        "NORTH (x=0, z=-180) -> 대성당 뒤편 폐허 길",
+        "EAST (z=-120, x=+60)",
+        "WEST (z=-120, x=-60)"
+      ]
+    },
+    "sockets": [
+      {
+        "name": "SOCKET_NORTH",
+        "gltf_position": [
+          0.0,
+          5.0,
+          -180.0
+        ],
+        "forward": [
+          0,
+          0,
+          -1
+        ],
+        "connects_to": "북쪽 성당 뒤편 묘지·폐허 (예정 region04)",
+        "neighbor_offset": [
+          0.0,
+          0.0,
+          -120.0
+        ],
+        "neighbor_border": "SOUTH",
+        "landing": "대성당 뒤편으로 떨어지는 폐허 길, 폭 6 m",
+        "clear_width_m": 6.0,
+        "clear_height_m": 8.0
+      },
+      {
+        "name": "SOCKET_SOUTH",
+        "gltf_position": [
+          0.0,
+          5.0,
+          -60.0
+        ],
+        "forward": [
+          0,
+          0,
+          1
+        ],
+        "connects_to": "region01 북문 · 성채",
+        "neighbor_offset": [
+          0.0,
+          0.0,
+          120.0
+        ],
+        "neighbor_border": "NORTH",
+        "landing": "성채 북문을 나와 대계단 아래 평지로 이어지는 6 m 돌길",
+        "clear_width_m": 6.0,
+        "clear_height_m": 8.0
+      },
+      {
+        "name": "SOCKET_EAST",
+        "gltf_position": [
+          60.0,
+          5.0,
+          -120.0
+        ],
+        "forward": [
+          1,
+          0,
+          0
+        ],
+        "connects_to": "동쪽 성당 정원·묘지 (예정 region05)",
+        "neighbor_offset": [
+          120.0,
+          0.0,
+          0.0
+        ],
+        "neighbor_border": "WEST",
+        "landing": "측랑 동문에서 내려오는 계단과 정원 길",
+        "clear_width_m": 6.0,
+        "clear_height_m": 8.0
+      },
+      {
+        "name": "SOCKET_WEST",
+        "gltf_position": [
+          -60.0,
+          5.0,
+          -120.0
+        ],
+        "forward": [
+          -1,
+          0,
+          0
+        ],
+        "connects_to": "서쪽 회랑 정원 (예정 region06)",
+        "neighbor_offset": [
+          -120.0,
+          0.0,
+          0.0
+        ],
+        "neighbor_border": "EAST",
+        "landing": "측랑 서문에서 내려오는 계단과 정원 길",
+        "clear_width_m": 6.0,
+        "clear_height_m": 8.0
+      }
+    ],
+    "spawns": {
+      "SPAWN_Player": {
+        "gltf_position": [
+          0.0,
+          5.18,
+          -70.0
+        ],
+        "yaw": 0.0,
+        "note": "대계단 아래 진입로, 성당 정면을 바라보는 지점"
+      },
+      "SPAWN_Boss": {
+        "gltf_position": [
+          0.0,
+          9.75,
+          -155.6
+        ],
+        "yaw": 180.0,
+        "note": "왕좌 단상 앞 (최종 보스 · 왕좌 홀)"
+      }
+    },
+    "landmarks": {
+      "SITE_OF_GRACE": {
+        "gltf_position": [
+          -13.6,
+          10.9,
+          -115.0
+        ],
+        "note": "서측랑 경당의 황금 룬 화로 (에미시브 + 포인트 라이트)"
+      },
+      "ARENA_CENTER": {
+        "gltf_position": [
+          0.0,
+          9.05,
+          -136.0
+        ],
+        "radius_m": 9.2,
+        "note": "회랑 중앙 보스 아레나 (폭 19.2 m 신랑 전체)"
+      },
+      "THRONE": {
+        "gltf_position": [
+          0.0,
+          9.7,
+          -156.6
+        ],
+        "note": "왕좌 · 부서진 왕관과 대검"
+      },
+      "GREAT_STAIR": {
+        "gltf_position": [
+          0.0,
+          7.06,
+          -92.0
+        ],
+        "steps": 26,
+        "rise_m": 3.94,
+        "width_m": 18.4,
+        "note": "사자 석상과 화로가 늘어선 석조 대계단"
+      },
+      "ROSE_WINDOW": {
+        "gltf_position": [
+          0.0,
+          34.8,
+          -106.5
+        ],
+        "note": "정면 장미창 (스테인드글라스)"
+      },
+      "CLOISTER": {
+        "gltf_position": [
+          -30.0,
+          6.6,
+          -122.0
+        ],
+        "note": "서쪽 회랑 정원 · 마른 우물"
+      },
+      "CHURCHYARD": {
+        "gltf_position": [
+          32.0,
+          5.4,
+          -122.0
+        ],
+        "note": "동쪽 성당 묘지 · 비석과 석관"
+      }
+    },
+    "stats": {
+      "triangles": 86209,
+      "vertices": 189647,
+      "meshes": 13,
+      "nodes": 46,
+      "materials": 19,
+      "images": 52,
+      "glb_bytes": 24137252,
+      "glb_mb": 23.02,
+      "bounds_y": [
+        3.763,
+        52.2
+      ],
+      "bounds_world_x": [
+        -60.0,
+        60.0
+      ],
+      "bounds_world_z": [
+        -180.0,
+        -60.0
+      ]
+    },
+    "mesh_breakdown": [
+      {
+        "node": "Cathedral_Stone",
+        "triangles": 28070
+      },
+      {
+        "node": "Rocks",
+        "triangles": 16400
+      },
+      {
+        "node": "Terrain",
+        "triangles": 12800
+      },
+      {
+        "node": "Cathedral_Shell",
+        "triangles": 11100
+      },
+      {
+        "node": "Grounds",
+        "triangles": 8941
+      },
+      {
+        "node": "LightProps",
+        "triangles": 6344
+      },
+      {
+        "node": "Ground_Growth",
+        "triangles": 1532
+      },
+      {
+        "node": "Cathedral_Paving",
+        "triangles": 564
+      },
+      {
+        "node": "Banners",
+        "triangles": 318
+      },
+      {
+        "node": "Road_side_e",
+        "triangles": 48
+      },
+      {
+        "node": "Road_side_w",
+        "triangles": 48
+      },
+      {
+        "node": "Road_main_s",
+        "triangles": 24
+      },
+      {
+        "node": "Road_back_n",
+        "triangles": 20
+      }
+    ],
+    "materials": [
+      "R3_Granite",
+      "R3_Cobble",
+      "R3_Rock",
+      "R3_Churchyard",
+      "R3_MarbleFloor",
+      "R3_Marble",
+      "R3_Vault",
+      "R3_GoldRune",
+      "R3_GoldTrim",
+      "R3_Iron",
+      "R3_Fire",
+      "R3_Banner",
+      "R3_MossStone",
+      "R3_Bark",
+      "R3_StoneDark",
+      "R3_Tuft",
+      "R3_Carpet",
+      "R3_Timber",
+      "R3_StainedGlass"
+    ],
+    "lights": [
+      {
+        "name": "BrazierLight_00",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_01",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_02",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_03",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_04",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_05",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_06",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "BrazierLight_07",
+        "type": "point",
+        "color": [
+          1,
+          0.5199999809265137,
+          0.20000000298023224
+        ],
+        "intensity": 6522.169567905871
+      },
+      {
+        "name": "CandleLight_00",
+        "type": "point",
+        "color": [
+          1,
+          0.6600000262260437,
+          0.3199999928474426
+        ],
+        "intensity": 3804.598914611758
+      },
+      {
+        "name": "CandleLight_01",
+        "type": "point",
+        "color": [
+          1,
+          0.6600000262260437,
+          0.3199999928474426
+        ],
+        "intensity": 3804.598914611758
+      },
+      {
+        "name": "CandleLight_02",
+        "type": "point",
+        "color": [
+          1,
+          0.6600000262260437,
+          0.3199999928474426
+        ],
+        "intensity": 3804.598914611758
+      },
+      {
+        "name": "CandleLight_03",
+        "type": "point",
+        "color": [
+          1,
+          0.6600000262260437,
+          0.3199999928474426
+        ],
+        "intensity": 3804.598914611758
+      },
+      {
+        "name": "GraceLight",
+        "type": "point",
+        "color": [
+          1,
+          0.7799999713897705,
+          0.4000000059604645
+        ],
+        "intensity": 11957.310874494096
+      },
+      {
+        "name": "ThroneLight",
+        "type": "point",
+        "color": [
+          1,
+          0.7200000286102295,
+          0.3400000035762787
+        ],
+        "intensity": 5978.655437247048
+      },
+      {
+        "name": "VaultLight_00",
+        "type": "point",
+        "color": [
+          0.6200000047683716,
+          0.7200000286102295,
+          1
+        ],
+        "intensity": 9239.740221199985
+      },
+      {
+        "name": "VaultLight_01",
+        "type": "point",
+        "color": [
+          0.6200000047683716,
+          0.7200000286102295,
+          1
+        ],
+        "intensity": 9239.740221199985
+      },
+      {
+        "name": "VaultLight_02",
+        "type": "point",
+        "color": [
+          0.6200000047683716,
+          0.7200000286102295,
+          1
+        ],
+        "intensity": 9239.740221199985
+      },
+      {
+        "name": "VaultLight_03",
+        "type": "point",
+        "color": [
+          0.6200000047683716,
+          0.7200000286102295,
+          1
+        ],
+        "intensity": 9239.740221199985
+      },
+      {
+        "name": "VaultLight_04",
+        "type": "point",
+        "color": [
+          0.6200000047683716,
+          0.7200000286102295,
+          1
+        ],
+        "intensity": 9239.740221199985
+      },
+      {
+        "name": "Sun",
+        "type": "directional",
+        "color": [
+          1,
+          0.8799999952316284,
+          0.7400000095367432
+        ],
+        "intensity": 3551.5998697280884
+      }
+    ],
+    "notes": [
+      "텍스처는 모두 GLB 내부에 임베드(JPEG)되어 있다.",
+      "조명은 KHR_lights_punctual 로 내보냈고 화로·촛대·룬·스테인드글라스는 emissive 재질이라 라이트 미지원 뷰어에서도 빛난다.",
+      "지형·도로·계단 정점은 1.5 m 격자로 경계에 스냅되어 있다.",
+      "성당 바닥은 9.0 m, 경계 apron 은 5.0 m 이며 26단 대계단이 그 4 m 차이를 잇는다."
+    ]
   }
 }
