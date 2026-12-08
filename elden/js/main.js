@@ -81,10 +81,10 @@ class CameraRig {
     this.punch *= Math.max(0, 1 - 7 * dt);
 
     if (this.mode === 'orbit') {
-      this.orbitA += dt * 0.075;
-      const p = this._pivot.set(0, 8.6, 0);
-      const r = 17;
-      cam.position.set(p.x + Math.sin(this.orbitA) * r, p.y + 3.6 + Math.sin(this.orbitA * 0.7) * 1.2, p.z + Math.cos(this.orbitA) * r);
+      this.orbitA += dt * 0.06;
+      const p = this._pivot.set(0, 8.9, 0);
+      const r = 12.5;
+      cam.position.set(p.x + Math.sin(this.orbitA) * r, p.y + 2.4 + Math.sin(this.orbitA * 0.7) * 0.8, p.z + Math.cos(this.orbitA) * r);
       cam.lookAt(p.x, p.y + 0.4, p.z);
       this.setFov();
       return;
@@ -126,13 +126,20 @@ class CameraRig {
     const dir = this._dir.set(Math.sin(this.yaw) * cp, -sp, Math.cos(this.yaw) * cp);
     const desired = this._desired.copy(pivot).addScaledVector(dir, -this.dist);
 
-    // wall / terrain collision
+    // wall / terrain collision (벽 안으로 파고들면 추가로 당긴다)
     if (this.world) {
-      const t = this.world.raySafeT(pivot.x, pivot.y, pivot.z, desired.x, desired.y, desired.z);
-      if (t < 1) {
-        const safe = Math.max(0.22, t);
-        desired.copy(pivolFix(pivot, dir, this.dist * safe, desired));
+      let t = this.world.raySafeT(pivot.x, pivot.y, pivot.z, desired.x, desired.y, desired.z);
+      t = Math.max(0.16, t);
+      for (let k = 0; k < 7; k++) {
+        const d2 = this.dist * t;
+        _camDesired.copy(pivot).addScaledVector(dir, -d2);
+        const gy = this.world.ground(_camDesired.x, _camDesired.z, _camDesired.y + 0.5);
+        const inside = this.world.isBlocked(_camDesired.x, _camDesired.z, _camDesired.y - 1.5) ||
+                       (_camDesired.y < gy + 0.3);
+        if (!inside) break;
+        t *= 0.7;
       }
+      desired.copy(pivot).addScaledVector(dir, -(this.dist * t));
     }
 
     // shake
@@ -164,6 +171,7 @@ class CameraRig {
   }
 }
 const _tmpPivot = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
 function pivolFix(pivot, dir, d, out) {
   return _tmpPivot.copy(pivot).addScaledVector(dir, -d);
 }
@@ -205,7 +213,7 @@ class Game {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.setSize(innerWidth, innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.22;
+    renderer.toneMappingExposure = 1.3;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = !this.lowSpec;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -312,7 +320,7 @@ class Game {
   }
 
   _setupLights(scene) {
-    const hemi = new THREE.HemisphereLight(0x6d82ab, 0x3a2c20, 1.15);
+    const hemi = new THREE.HemisphereLight(0x7288b4, 0x3f3024, 1.55);
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xffbe86, 3.3);
@@ -334,6 +342,11 @@ class Game {
     rim.position.set(-40, 26, -50);
     scene.add(rim);
     this.rim = rim;
+
+    // 카메라 보조광 — 캐릭터가 어둠에 묻히지 않게 (그림자 없음)
+    const fill = new THREE.PointLight(0xffd6ad, 15, 16, 2);
+    scene.add(fill);
+    this.fill = fill;
   }
 
   /* ── UI wiring ─────────────────────────────────────────────────── */
@@ -448,7 +461,9 @@ class Game {
       this.ui.banner('잿빛 성채', 'ASHEN CITADEL', 'gold', 2600);
     }, 500);
     setTimeout(() => {
-      this.ui.toast('WASD 이동 · 마우스로 시점 · 좌클릭 공격', 3600);
+      this.ui.toast(this.isMobile
+        ? '좌측 패드로 이동 · 오른쪽 드래그로 시점 · 버튼으로 공격'
+        : 'WASD 이동 · 마우스로 시점 · 좌클릭 공격', 3600);
     }, 3200);
 
     this.spawnEnemies();
@@ -1054,6 +1069,11 @@ class Game {
     // camera
     if (!cine) this.cameraRig.update(dt, p, this.lockTarget);
     this.sun.position.set(p.pos.x + 46, p.pos.y + 58, p.pos.z + 34);
+    if (this.fill) {
+      this.fill.position.set(
+        this.camera.position.x, this.camera.position.y + 0.6, this.camera.position.z
+      );
+    }
     this.sun.target.position.copy(p.pos);
 
     // world & fx
