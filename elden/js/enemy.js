@@ -4,8 +4,8 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { normalizeModel, enhanceTextures } from './util.js?v=8';
-import { restyleBossMaterials, applyBossStance } from './restyle.js?v=8';
+import { normalizeModel, enhanceTextures } from './util.js?v=9';
+import { restyleBossMaterials, applyBossStance } from './restyle.js?v=9';
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();

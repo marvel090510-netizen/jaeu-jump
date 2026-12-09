@@ -4,14 +4,14 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { World } from './world.js?v=8';
-import { Player, CLASSES } from './player.js?v=8';
-import { Enemy } from './enemy.js?v=8';
-import { VFX } from './vfx.js?v=8';
-import { AudioEngine } from './audio.js?v=8';
-import { UI } from './ui.js?v=8';
-import { Input } from './input.js?v=8';
-import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=8';
+import { World } from './world.js?v=9';
+import { Player, CLASSES } from './player.js?v=9';
+import { Enemy } from './enemy.js?v=9';
+import { VFX } from './vfx.js?v=9';
+import { AudioEngine } from './audio.js?v=9';
+import { UI } from './ui.js?v=9';
+import { Input } from './input.js?v=9';
+import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=9';
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -533,8 +533,10 @@ class Game {
     startBtn.addEventListener('click', () => this.startRun());
     document.getElementById('resume-btn').addEventListener('click', () => this.togglePause(false));
 
-    // first gesture → audio
+    // first gesture → audio (헤드리스 QA 는 ?noaudio=1 로 오디오 초기화를 건너뛴다)
+    const noAudio = /[?&]noaudio=1/.test(location.search);
     const unlock = () => {
+      if (noAudio) { removeEventListener('pointerdown', unlock); removeEventListener('keydown', unlock); return; }
       this.audio.init().then(() => {
         if (!this._musicStarted) {
           this._musicStarted = true;
