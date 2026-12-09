@@ -4,14 +4,14 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { World } from './world.js';
-import { Player, CLASSES } from './player.js';
-import { Enemy } from './enemy.js';
-import { VFX } from './vfx.js';
-import { AudioEngine } from './audio.js';
-import { UI } from './ui.js';
-import { Input } from './input.js';
-import { WEAPONS, ITEMS, ENCHANTS } from './gear.js';
+import { World } from './world.js?v=7';
+import { Player, CLASSES } from './player.js?v=7';
+import { Enemy } from './enemy.js?v=7';
+import { VFX } from './vfx.js?v=7';
+import { AudioEngine } from './audio.js?v=7';
+import { UI } from './ui.js?v=7';
+import { Input } from './input.js?v=7';
+import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=7';
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
