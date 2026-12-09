@@ -21,7 +21,7 @@ export const BOSS_STYLE = {
     roughness: 0.58,
     envMapIntensity: 0.9,
     emissive: 0x24100a,       // 낮게 깔리는 잿불
-    emissiveIntensity: 0.6,
+    emissiveIntensity: 0.32,
     glow: 0xff6a28
   },
   'ObsidianDemon_rigged.glb': {
@@ -31,7 +31,7 @@ export const BOSS_STYLE = {
     roughness: 0.5,
     envMapIntensity: 0.85,
     emissive: 0x22100a,
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.35,
     glow: 0xff7a33
   }
 };

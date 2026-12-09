@@ -118,7 +118,7 @@ def grade(img, palette, light_curve, sat_scale, sand_glint, ember_cap):
     # 아주 밝은 면(모서리 반사)은 금빛 잔광으로
     glint = np.clip((v - 0.62) / 0.38, 0, 1) ** 2
     th = th * (1 - glint * sand_glint) + 44.0 * (glint * sand_glint)
-    out = hsv_to_rgb(th, sat * (1 - glint * 0.45), L + glint * 0.12)
+    out = hsv_to_rgb(th, sat * (1 - glint * 0.30), L + glint * 0.05)
     # 아주 미세한 금속 틴트
     out *= np.array([0.98, 0.96, 0.93], dtype=np.float32)
     return Image.fromarray(np.clip(out * 255, 0, 255).astype(np.uint8))
@@ -129,9 +129,9 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     specs = {
         'crystal': ('CrystalDemon_rigged.glb', CRYSTAL_PALETTE,
-                    lambda v: 0.06 + (v ** 1.0) * 1.05, 0.40, 0.85, 0.86),
+                    lambda v: 0.05 + (v ** 1.35) * 0.82, 0.52, 0.30, 0.58),
         'obsidian': ('ObsidianDemon_rigged.glb', OBSIDIAN_PALETTE,
-                     lambda v: 0.045 + (v ** 1.0) * 0.86, 0.50, 0.55, 0.78),
+                     lambda v: 0.04 + (v ** 1.3) * 0.72, 0.55, 0.25, 0.55),
     }
     for key in which:
         glb, palette, curve, sat_scale, glint, cap = specs[key]
