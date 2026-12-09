@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 
 const TEX_BASE = '../rpg-assets/rigged-3d/';
+const TEX_VER = '?v=3';   // 재조색 텍스처를 갈 때마다 올려 캐시를 피한다
 
 /* 보스별 재질/조명 톤 */
 export const BOSS_STYLE = {
@@ -39,7 +40,7 @@ export const BOSS_STYLE = {
 const texCache = new Map();
 function loadAshTexture(file) {
   if (texCache.has(file)) return texCache.get(file);
-  const t = new THREE.TextureLoader().load(TEX_BASE + file, undefined, undefined, () => {});
+  const t = new THREE.TextureLoader().load(TEX_BASE + file + TEX_VER, undefined, undefined, () => {});
   t.flipY = false;                       // glTF 규약과 동일
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
