@@ -6,9 +6,9 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { SlashTrail } from './vfx.js?v=9';
-import { normalizeModel, enhanceTextures } from './util.js?v=9';
-import { WEAPONS, ENCHANTS } from './gear.js?v=9';
+import { SlashTrail } from './vfx.js?v=10';
+import { normalizeModel, enhanceTextures } from './util.js?v=10';
+import { WEAPONS, ENCHANTS } from './gear.js?v=10';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();

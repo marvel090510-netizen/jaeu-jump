@@ -4,20 +4,21 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { World } from './world.js?v=9';
-import { Player, CLASSES } from './player.js?v=9';
-import { Enemy } from './enemy.js?v=9';
-import { VFX } from './vfx.js?v=9';
-import { AudioEngine } from './audio.js?v=9';
-import { UI } from './ui.js?v=9';
-import { Input } from './input.js?v=9';
-import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=9';
+import { World } from './world.js?v=10';
+import { Player, CLASSES } from './player.js?v=10';
+import { Enemy } from './enemy.js?v=10';
+import { VFX } from './vfx.js?v=10';
+import { AudioEngine } from './audio.js?v=10';
+import { UI } from './ui.js?v=10';
+import { Input } from './input.js?v=10';
+import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=10';
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/examples/jsm/postprocessing/OutputPass.js';
 
 const CHAR_BASE = '../rpg-assets/rigged-3d/';
+const MODEL_V = '?v=10';   // 모델 캐시 무효화
 
 /* ── assets ──────────────────────────────────────────────────────── */
 class Assets {
@@ -27,7 +28,7 @@ class Assets {
   }
   loadChar(file) {
     if (this.cache.has(file)) return this.cache.get(file);
-    const p = this.loader.loadAsync(CHAR_BASE + file);
+    const p = this.loader.loadAsync(CHAR_BASE + file + MODEL_V);
     this.cache.set(file, p);
     return p;
   }
