@@ -9,6 +9,19 @@
 <title>잿빛 성채 — ASHEN CITADEL</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/elden.css?v=5">
+<script>
+/* QA: 런타임 오류 수집 (?diag=1 로 상태 확인) */
+window.__ERRORS__ = [];
+addEventListener('error', function (e) {
+  try {
+    if (e && e.target && e.target.src) window.__ERRORS__.push('resource: ' + e.target.src);
+    else window.__ERRORS__.push(String((e && (e.message || e.error)) || 'error'));
+  } catch (_) {}
+}, true);
+addEventListener('unhandledrejection', function (e) {
+  try { window.__ERRORS__.push('rejection: ' + String(e && e.reason)); } catch (_) {}
+});
+</script>
 <script type="importmap">
 { "imports": { "three": "./vendor/three/build/three.module.js" } }
 </script>
