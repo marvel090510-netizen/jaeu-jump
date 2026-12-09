@@ -4,8 +4,8 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { normalizeModel, enhanceTextures } from './util.js?v=10';
-import { restyleBossMaterials, applyBossStance } from './restyle.js?v=10';
+import { normalizeModel, enhanceTextures } from './util.js?v=11';
+import { restyleBossMaterials, applyBossStance } from './restyle.js?v=11';
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -13,8 +13,8 @@ const _c = new THREE.Vector3();
 const _e = new THREE.Euler();
 
 const MOB_DEFS = {
-  knight: { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', hp: 160, speed: 2.0, dmg: 26, scale: 1.0, runes: 90 },
-  ice: { file: 'Vampire_mx.glb', name: '서리 흡혈귀', hp: 190, speed: 1.75, dmg: 29, scale: 1.02, runes: 110 },
+  knight: { file: 'Skeletonzombie_mx.glb', name: '성채의 망자', hp: 160, speed: 2.0, dmg: 26, scale: 1.0, runes: 90 },
+  ice: { file: 'Vampire_mx.glb', name: '핏빛 망령', hp: 190, speed: 1.75, dmg: 29, scale: 1.02, runes: 110 },
   fox: { file: 'Maria_mx.glb', name: '그림자 검객', hp: 145, speed: 2.55, dmg: 24, scale: 0.99, runes: 120, tint: 0x8898bb },
   bear: { file: 'Warrok_mx.glb', name: '갑주 투사', hp: 240, speed: 1.6, dmg: 33, scale: 1.15, runes: 130 }
 };

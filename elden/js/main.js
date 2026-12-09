@@ -4,21 +4,21 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { World } from './world.js?v=10';
-import { Player, CLASSES } from './player.js?v=10';
-import { Enemy } from './enemy.js?v=10';
-import { VFX } from './vfx.js?v=10';
-import { AudioEngine } from './audio.js?v=10';
-import { UI } from './ui.js?v=10';
-import { Input } from './input.js?v=10';
-import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=10';
+import { World } from './world.js?v=11';
+import { Player, CLASSES } from './player.js?v=11';
+import { Enemy } from './enemy.js?v=11';
+import { VFX } from './vfx.js?v=11';
+import { AudioEngine } from './audio.js?v=11';
+import { UI } from './ui.js?v=11';
+import { Input } from './input.js?v=11';
+import { WEAPONS, ITEMS, ENCHANTS } from './gear.js?v=11';
 import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/examples/jsm/postprocessing/OutputPass.js';
 
 const CHAR_BASE = '../rpg-assets/rigged-3d/';
-const MODEL_V = '?v=10';   // 모델 캐시 무효화
+const MODEL_V = '?v=11';   // 모델 캐시 무효화
 
 /* ── assets ──────────────────────────────────────────────────────── */
 class Assets {
@@ -715,11 +715,11 @@ class Game {
     const defs = [
       /* 늪지 마을 (region02, offset z+120) */
       { file: 'Maria_mx.glb', name: '그림자 검객', kind: 'mob', hp: 145, speed: 2.6, dmg: 24, scale: 1.0, height: 1.85, runes: 120, x: 12, z: 116, yaw: 0.6, ry: 2.6, tint: 0x8898bb },
-      { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', kind: 'mob', hp: 165, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 95, x: -13, z: 110, yaw: 2.2, ry: 2.6 },
+      { file: 'Skeletonzombie_mx.glb', name: '성채의 망자', kind: 'mob', hp: 165, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 95, x: -13, z: 110, yaw: 2.2, ry: 2.6 },
       { file: 'Warrok_mx.glb', name: '갑주 투사', kind: 'mob', hp: 250, speed: 1.62, dmg: 34, scale: 1.15, height: 2.65, runes: 150, x: 26, z: 96, yaw: 3.6, ry: 2.6 },
       /* 성채 (region01) */
-      { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', kind: 'mob', hp: 170, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 100, x: -15, z: 4, yaw: 1.2, ry: 7.6 },
-      { file: 'Vampire_mx.glb', name: '서리 흡혈귀', kind: 'mob', hp: 200, speed: 1.78, dmg: 30, scale: 1.03, height: 1.95, runes: 120, x: 15, z: -10, yaw: 4.2, ry: 7.6 },
+      { file: 'Skeletonzombie_mx.glb', name: '성채의 망자', kind: 'mob', hp: 170, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 100, x: -15, z: 4, yaw: 1.2, ry: 7.6 },
+      { file: 'Vampire_mx.glb', name: '핏빛 망령', kind: 'mob', hp: 200, speed: 1.78, dmg: 30, scale: 1.03, height: 1.95, runes: 120, x: 15, z: -10, yaw: 4.2, ry: 7.6 },
       { file: 'Maria_mx.glb', name: '그림자 검객', kind: 'mob', hp: 150, speed: 2.55, dmg: 25, scale: 1.0, height: 1.85, runes: 120, x: 6, z: 16, yaw: 2.9, ry: 7.6, tint: 0x8898bb }
     ];
 
