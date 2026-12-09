@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
 import { normalizeModel } from './util.js';
+import { restyleBossMaterials, applyBossStance } from './restyle.js';
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -23,20 +24,24 @@ const MOB_DEFS = {
    각 클립의 텔레그래프·타격 프레임(30fps 기준)에 맞춰 windup/active를 잡았다. */
 const GATE_CLIPS = ['Idle', 'Walk', 'Charge', 'HeavySlash', 'Slam', 'Roar', 'Hit', 'Death'];
 
+/* GLTFLoader 가 노드 이름의 '.' 을 지우므로(upper_arm.L → upper_armL) 두 표기를 모두 찾는다 */
 const BONE_ALIAS = {
   hips: ['hips', 'Hips'],
   spine: ['spine', 'Spine'],
   chest: ['chest', 'Spine2', 'Spine1'],
   neck: ['neck', 'Neck'],
   head: ['head', 'Head'],
-  'hand.L': ['hand.L', 'LeftHand'],
-  'hand.R': ['hand.R', 'RightHand'],
-  'forearm.L': ['forearm.L', 'LeftForeArm'],
-  'forearm.R': ['forearm.R', 'RightForeArm'],
-  'upper_arm.L': ['upper_arm.L', 'LeftArm'],
-  'upper_arm.R': ['upper_arm.R', 'RightArm'],
-  'shoulder.L': ['shoulder.L', 'LeftShoulder'],
-  foot: ['foot.L', 'LeftFoot']
+  'hand.L': ['hand.L', 'handL', 'LeftHand'],
+  'hand.R': ['hand.R', 'handR', 'RightHand'],
+  'forearm.L': ['forearm.L', 'forearmL', 'LeftForeArm'],
+  'forearm.R': ['forearm.R', 'forearmR', 'RightForeArm'],
+  'upper_arm.L': ['upper_arm.L', 'upper_armL', 'LeftArm'],
+  'upper_arm.R': ['upper_arm.R', 'upper_armR', 'RightArm'],
+  'shoulder.L': ['shoulder.L', 'shoulderL', 'LeftShoulder'],
+  'shoulder.R': ['shoulder.R', 'shoulderR', 'RightShoulder'],
+  'wing_base.L': ['wing_base.L', 'wing_baseL'],
+  'wing_base.R': ['wing_base.R', 'wing_baseR'],
+  foot: ['foot.L', 'footL', 'LeftFoot']
 };
 
 /* 방패 강타(HeavySlash 22f 타격) / 지면 강타(Slam 25f) / 방패 돌진(Charge 루프) */
@@ -178,8 +183,21 @@ export class Enemy {
       A.roar.clampWhenFinished = true; A.roar.setEffectiveWeight(0);
     }
 
+    /* 보스 재질·색감 보정 (알베도 재조색 + 금속도/거칠기/발광) */
+    if (this.kind === 'boss') {
+      const st = restyleBossMaterials(model, this.def.file);
+      if (st) {
+        this.style = st;
+        this.baseEmissive = [];
+        for (const m of this.matList) this.baseEmissive.push(m.emissive ? m.emissive.clone() : new THREE.Color(0));
+        if (this.glow && this.glow.material) this.glow.material.color.setHex(st.glow);
+        this.stanceW = 1;
+      }
+    }
+
     this.bones = {};
-    for (const n of ['hand.L', 'hand.R', 'upper_arm.L', 'chest', 'head', 'root', 'hips']) {
+    for (const n of ['hand.L', 'hand.R', 'upper_arm.L', 'upper_arm.R', 'forearm.L', 'forearm.R',
+      'shoulder.L', 'shoulder.R', 'wing_base.L', 'wing_base.R', 'chest', 'head', 'root', 'hips']) {
       const names = BONE_ALIAS[n] || [n];
       let b = null;
       for (const cand of names) { b = model.getObjectByName(cand); if (b) break; }
@@ -353,6 +371,14 @@ export class Enemy {
       A.idle.setEffectiveWeight(1 - w); A.walk.setEffectiveWeight(w);
     }
     this.mixer.update(dt);
+
+    /* 전투 대기 자세 — A포즈로 벌어진 어깨를 내리고 팔꿈치를 굽힌다.
+       믹서가 본 쿼터니언을 덮어쓴 뒤에 가산 회전을 얹어야 매 프레임 유지된다. */
+    if (this.style) {
+      const tw = this.state === 'roar' ? 0.25 : (this.state === 'stagger' ? 0.55 : 1);
+      this.stanceW += (tw - this.stanceW) * Math.min(1, 5 * dt);
+      applyBossStance(this.bones, this.def.file, this.stanceW);
+    }
 
     // 치명타 기회 표시
     if (this.riposteUntil && this.game.time < this.riposteUntil && this.state === 'stagger') {

@@ -1356,6 +1356,7 @@ class Game {
       attackLight: cine ? false : input.press.light,
       attackHeavy: cine ? false : input.press.heavy,
       roll: cine ? false : input.press.roll,
+      jump: cine ? false : input.press.jump,
       flask: cine ? false : input.press.flask,
       parry: cine ? false : input.press.parry,
       ash: cine ? false : input.press.ash,
@@ -1365,6 +1366,7 @@ class Game {
     if (!cine && input.press.grace) this.tryGraceMenu();
     if (!cine && input.press.inventory) this.toggleInventory();
     if (!cine && input.press.mute) this.toggleMute();
+    if (!cine && input.press.help) this.ui.toggleKeybar();
     if (!cine) {
       if (input.press.weapon1) this.equipWeapon('straight');
       if (input.press.weapon2) this.equipWeapon('great');

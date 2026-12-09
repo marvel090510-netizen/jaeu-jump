@@ -234,6 +234,14 @@ export class UI {
   hideLoading() { this.el.load.classList.add('hidden'); }
 
   showKeybar(on) { this.el.keybar.classList.toggle('hidden', !on); }
+
+  /* H 키 — 하단 키 안내를 접었다 펼친다 */
+  toggleKeybar() {
+    const k = this.el.keybar;
+    if (!k) return;
+    const hidden = k.classList.toggle('hidden');
+    this.toast(hidden ? '키 안내 숨김 · H 로 다시 보기' : '키 안내 표시 · H 로 숨기기', 1400);
+  }
   showTouch(on) { this.el.touch.classList.toggle('hidden', !on); }
 
   /* ── 장비 · 소지품 ────────────────────────────────────────────── */

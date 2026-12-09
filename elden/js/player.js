@@ -18,6 +18,10 @@ const _e1 = new THREE.Euler();
 
 const GRAVITY = -22;
 const STEP_UP = 0.62;
+/* 점프: 약 1.3m 상승(정점 0.34s), 착지 판정은 지형 높이 기준 */
+const JUMP_V = 7.6;
+const JUMP_STAMINA = 5;
+const PLUNGE_STAMINA = 14;
 
 export const CLASSES = {
   knight: {
@@ -95,6 +99,9 @@ export class Player {
     this.targetYaw = 0;
     this.grounded = true;
     this.groundY = 0;
+    this.airT = 0;            // 공중 체류 시간
+    this.fallSpeed = 0;       // 착지 충격 계산용
+    this.plungeHit = false;
 
     this.classKey = 'knight';
     this.maxHp = 130; this.hp = 130;
@@ -177,13 +184,30 @@ export class Player {
     this.model = model;
     this.root.add(model);
 
-    // bones
+    // bones — GLTFLoader 가 '.' 을 지우므로(upper_arm.L → upper_armL) 두 표기를 모두 찾는다
+    const ALIAS = {
+      'shoulder.L': ['shoulder.L', 'shoulderL', 'LeftShoulder'],
+      'shoulder.R': ['shoulder.R', 'shoulderR', 'RightShoulder'],
+      'upper_arm.L': ['upper_arm.L', 'upper_armL', 'LeftArm'],
+      'upper_arm.R': ['upper_arm.R', 'upper_armR', 'RightArm'],
+      'forearm.L': ['forearm.L', 'forearmL', 'LeftForeArm'],
+      'forearm.R': ['forearm.R', 'forearmR', 'RightForeArm'],
+      'hand.L': ['hand.L', 'handL', 'LeftHand'],
+      'hand.R': ['hand.R', 'handR', 'RightHand'],
+      'thigh.L': ['thigh.L', 'thighL', 'LeftUpLeg'],
+      'thigh.R': ['thigh.R', 'thighR', 'RightUpLeg'],
+      'shin.L': ['shin.L', 'shinL', 'LeftLeg'],
+      'shin.R': ['shin.R', 'shinR', 'RightLeg'],
+      'foot.L': ['foot.L', 'footL', 'LeftFoot'],
+      'foot.R': ['foot.R', 'footR', 'RightFoot']
+    };
     this.bones = {};
     const names = ['root', 'hips', 'spine', 'chest', 'neck', 'head',
       'shoulder.L', 'shoulder.R', 'upper_arm.L', 'upper_arm.R', 'forearm.L', 'forearm.R',
       'hand.L', 'hand.R', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R'];
     for (const n of names) {
-      const b = model.getObjectByName(n);
+      let b = null;
+      for (const cand of (ALIAS[n] || [n])) { b = model.getObjectByName(cand); if (b) break; }
       if (b) this.bones[n] = b;
     }
     this.bonesRest = {};
@@ -332,8 +356,9 @@ export class Player {
     let dirX = 0, dirZ = 0;
     if (mag > 0.06) {
       const s = Math.sin(camYaw), c = Math.cos(camYaw);
-      dirX = mx * c + mz * s;
-      dirZ = -mx * s + mz * c;
+      /* 카메라 전방 = (sin, cos), 화면 오른쪽 = (-cos, sin) */
+      dirX = -mx * c + mz * s;
+      dirZ = mx * s + mz * c;
       const l = Math.hypot(dirX, dirZ) || 1;
       dirX /= l; dirZ /= l;
     }
@@ -343,10 +368,18 @@ export class Player {
     // ── state actions
     switch (this.state) {
       case 'idle': case 'move': case 'sprint':
+        if (!this.grounded) {
+          /* 공중: 이동은 유지하고, 강공격은 내려찍기로 이어진다 */
+          this.groundMove(dt, dirX, dirZ, mag, world);
+          if (input.attackHeavy && this.stamina >= PLUNGE_STAMINA) { this.startPlunge(); break; }
+          if (input.attackLight) this.startAttack(1);
+          break;
+        }
         if (input.guard && this.stamina > 6 && this.game.time > this.guardBrokenUntil) {
           this.startGuard();
           break;
         }
+        if (input.jump && this.stamina > 2) { this.startJump(); }
         this.groundMove(dt, dirX, dirZ, mag, world);
         if (input.attackLight) { this.pushBuffer('light'); }
         if (input.attackHeavy) { this.pushBuffer('heavy'); }
@@ -393,6 +426,10 @@ export class Player {
 
       case 'guard':
         this.updateGuard(dt, dirX, dirZ, mag, input);
+        break;
+
+      case 'plunge':
+        this.updatePlunge(dt, dirX, dirZ);
         break;
 
       case 'guardCounter':
@@ -486,6 +523,8 @@ export class Player {
 
   applyGravity(dt, world) {
     const g = world.ground(this.pos.x, this.pos.z, this.pos.y);
+    const wasAir = !this.grounded;
+    this.fallSpeed = this.vel.y;
     if (this.pos.y <= g + 0.08 && this.vel.y <= 0.2) {
       this.pos.y = g;
       this.vel.y = 0;
@@ -497,7 +536,90 @@ export class Player {
       this.grounded = false;
       if (this.pos.y < g) { this.pos.y = g; this.vel.y = 0; this.grounded = true; }
     }
+    if (!this.grounded) this.airT += dt; else this.airT = 0;
+    /* 착지 — 공중에서 떨어졌다면 먼지와 함께 무게감을 준다 */
+    if (wasAir && this.grounded && this.state !== 'plunge') this.onLand();
     if (this.pos.y < -12) this.kill('추락');
+  }
+
+  /* ── 점프 ──────────────────────────────────────────────────────── */
+  startJump() {
+    if (!this.grounded || this.state === 'roll') return false;
+    this.vel.y = JUMP_V;
+    this.grounded = false;
+    this.airT = 0;
+    this.plungeHit = false;
+    this.stamina = Math.max(0, this.stamina - JUMP_STAMINA);
+    this.staminaDelay = 0.35;
+    this.game.audio.play('dash', { vol: 0.28, rate: 1.35 });
+    this.game.vfx.dustBurst(this.pos, 8, 0.9, 0.34);
+    return true;
+  }
+
+  onLand() {
+    const v = -this.fallSpeed;
+    if (v < 3.2) return;
+    const k = Math.min(1, (v - 3.2) / 9);
+    this.game.vfx.dustBurst(this.pos, 6 + Math.round(10 * k), 0.8 + k, 0.4);
+    this.game.audio.play('land', { vol: 0.3 + 0.4 * k, rate: 1.05 });
+    if (v > 9) {
+      this.game.cameraRig.shake(0.4 + 0.3 * k, 0.22);
+      this.game.hitstop(0.03);
+    }
+  }
+
+  /* 공중 강공격 — 내려찍기 */
+  startPlunge() {
+    if (this.grounded) return false;
+    this.state = 'plunge';
+    this.stateT = 0;
+    this.plungeHit = false;
+    this.stamina = Math.max(0, this.stamina - PLUNGE_STAMINA);
+    this.staminaDelay = 0.5;
+    this.vel.y = Math.min(this.vel.y, -3) - 13.5;
+    this.vel.x *= 0.35; this.vel.z *= 0.35;
+    const a = this.actions.swing3;
+    if (a) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(k === 'swing3' ? 1 : 0);
+      a.reset(); a.setEffectiveTimeScale(1.5); a.setEffectiveWeight(1); a.play();
+    }
+    this.curTrail = this.trail2; this.curTrail.begin();
+    this.trailIntensity = 1;
+    this.game.audio.play('slashHeavy', { vol: 0.55, rate: 0.8 });
+    return true;
+  }
+
+  updatePlunge(dt, dirX, dirZ) {
+    const f = Math.min(1, 6 * dt);
+    this.vel.x -= this.vel.x * f; this.vel.z -= this.vel.z * f;
+    this.moveWithCollision(dt, this.game.world);
+    if (!this.grounded) this.sampleTrail();
+    if (this.grounded && !this.plungeHit) {
+      this.plungeHit = true;
+      this.impactPlunge();
+    }
+    if (this.plungeHit && this.stateT > 0.26) {
+      this.state = 'idle'; this.stateT = 0;
+      this.curTrail.end();
+      if (this.actions.swing3) this.actions.swing3.fadeOut(0.18);
+    }
+  }
+
+  impactPlunge() {
+    const g = this.game;
+    const dir = _v1.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const dmg = 54 * this.dmgMul;
+    const hits = g.hitEnemies(this.pos.clone(), dir, 3.6, Math.PI * 0.92, dmg, {
+      heavy: true, poise: 70, knock: 1.4, spark: this.sparkColor
+    });
+    const c = this.pos.clone().setY(this.pos.y + 0.12);
+    g.vfx.ring(c, 0.6, 4.6, 0.45, this.enchant ? this.sparkColor : 0xffb060, 0.95);
+    g.vfx.dustBurst(this.pos, 26, 2.3, 0.5);
+    g.vfx.spark(c, dir, this.sparkColor, 22, 1.5);
+    g.cameraRig.shake(0.95, 0.4);
+    g.cameraRig.fovPunch(6);
+    g.audio.play('slam', { vol: 0.85, rate: 0.9 });
+    if (hits > 0) g.hitstop(0.075);
   }
 
   /* ── actions ───────────────────────────────────────────────────── */
@@ -1059,7 +1181,7 @@ export class Player {
     const target = Math.min(1, spd / 4.15);
     this.speedNorm += (target - this.speedNorm) * Math.min(1, 9 * dt);
 
-    const attacking = this.state === 'attack';
+    const attacking = this.state === 'attack' || this.state === 'plunge';
     const rolling = this.state === 'roll';
     const baseW = attacking || rolling ? 0.12 : 1.0;
     const w = this.speedNorm;
@@ -1067,6 +1189,9 @@ export class Player {
     A.walk.setEffectiveWeight(w * baseW);
     A.walk.setEffectiveTimeScale(Math.max(0.65, this.sprinting ? 1.45 : 1.0) * (0.75 + spd / 5.5));
 
+    this.mixer.update(dt);
+
+    /* 믹서가 본 쿼터니언을 덮어쓰므로 절차적 자세는 믹서 뒤에 얹는다 */
     if (this.state === 'flask') {
       // upper-body reach: keep anim, add small nod
       this.applyPoseOffsets('flask');
@@ -1076,9 +1201,9 @@ export class Player {
       this.guardPose(1);
     } else if (this.state === 'guardCounter') {
       this.guardPose(Math.max(0, 1 - this.stateT / 0.14));
+    } else if (!this.grounded) {
+      this.airPose(this.state === 'plunge' ? 0.5 : 1);
     }
-
-    this.mixer.update(dt);
 
     // procedural upper-body overlay (additive)
     if (this.state === 'attack') {
@@ -1114,6 +1239,20 @@ export class Player {
       _q1.setFromEuler(_e1.set(0.1 * k, -0.24 * k, 0));
       b.chest.quaternion.multiply(_q1);
     }
+  }
+
+  /* 공중 자세: 무릎을 끌어올리고 팔을 살짝 벌려 도약의 무게를 준다 */
+  airPose(k) {
+    const b = this.bones;
+    const t = Math.min(1, this.airT / 0.12);
+    const w = k * t;
+    if (b['thigh.L']) { _q1.setFromEuler(_e1.set(-0.62 * w, 0, 0)); b['thigh.L'].quaternion.multiply(_q1); }
+    if (b['thigh.R']) { _q1.setFromEuler(_e1.set(-0.48 * w, 0, 0)); b['thigh.R'].quaternion.multiply(_q1); }
+    if (b['shin.L']) { _q1.setFromEuler(_e1.set(0.85 * w, 0, 0)); b['shin.L'].quaternion.multiply(_q1); }
+    if (b['shin.R']) { _q1.setFromEuler(_e1.set(0.70 * w, 0, 0)); b['shin.R'].quaternion.multiply(_q1); }
+    if (b['upper_arm.L']) { _q1.setFromEuler(_e1.set(0.22 * w, 0, 0.30 * w)); b['upper_arm.L'].quaternion.multiply(_q1); }
+    if (b['upper_arm.R']) { _q1.setFromEuler(_e1.set(-0.15 * w, 0, -0.24 * w)); b['upper_arm.R'].quaternion.multiply(_q1); }
+    if (b.chest) { _q1.setFromEuler(_e1.set(0.12 * w, 0, 0)); b.chest.quaternion.multiply(_q1); }
   }
 
   applyPoseOffsets(kind) {    const b = this.bones;
