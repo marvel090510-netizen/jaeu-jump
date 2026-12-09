@@ -4,8 +4,8 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { normalizeModel, enhanceTextures } from './util.js?v=7';
-import { restyleBossMaterials, applyBossStance } from './restyle.js?v=7';
+import { normalizeModel, enhanceTextures } from './util.js?v=8';
+import { restyleBossMaterials, applyBossStance } from './restyle.js?v=8';
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -123,6 +123,9 @@ export class Enemy {
           o.material = o.material.clone();
           enhanceTextures(o.material, this.game.renderer ? this.game.renderer.capabilities.getMaxAnisotropy() : 8);
           o.material.envMapIntensity = 0.8;
+          o.material.metalness = Math.min(0.22, o.material.metalness ?? 0.2);
+          o.material.roughness = Math.max(0.55, o.material.roughness ?? 0.7);
+          if ('specularIntensity' in o.material) o.material.specularIntensity = 0.35;
           if (this.def.tint != null && o.material.color) o.material.color.multiply(new THREE.Color(this.def.tint));
           this.matList.push(o.material);
           this.baseEmissive.push(o.material.emissive ? o.material.emissive.clone() : new THREE.Color(0));
@@ -206,7 +209,13 @@ export class Enemy {
     this.bones = {};
     for (const n of ['hand.L', 'hand.R', 'upper_arm.L', 'upper_arm.R', 'forearm.L', 'forearm.R',
       'shoulder.L', 'shoulder.R', 'wing_base.L', 'wing_base.R', 'chest', 'head', 'root', 'hips']) {
-      const names = BONE_ALIAS[n] || [n];
+      const base = BONE_ALIAS[n] || [n];
+      const names = [];
+      for (const c of base) {
+        const cap = c.charAt(0).toUpperCase() + c.slice(1);
+        names.push(c, 'mixamorig' + c, 'mixamorig:' + c, 'mixamorig' + cap, 'mixamorig:' + cap);
+        if (c.indexOf('.') >= 0) names.push('mixamorig' + c.replace('.', ''), 'mixamorig' + cap.replace('.', ''));
+      }
       let b = null;
       for (const cand of names) { b = model.getObjectByName(cand); if (b) break; }
       if (b) this.bones[n] = b;

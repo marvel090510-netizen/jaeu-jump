@@ -6,9 +6,9 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { SlashTrail } from './vfx.js?v=7';
-import { normalizeModel, enhanceTextures } from './util.js?v=7';
-import { WEAPONS, ENCHANTS } from './gear.js?v=7';
+import { SlashTrail } from './vfx.js?v=8';
+import { normalizeModel, enhanceTextures } from './util.js?v=8';
+import { WEAPONS, ENCHANTS } from './gear.js?v=8';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -176,8 +176,10 @@ export class Player {
           o.material = o.material.clone();
           enhanceTextures(o.material, this.game.renderer ? this.game.renderer.capabilities.getMaxAnisotropy() : 8);
           o.material.envMapIntensity = 0.85;
-          o.material.metalness = Math.min(1, (o.material.metalness ?? 0.4) * 1.05);
-          o.material.roughness = Math.max(0.25, (o.material.roughness ?? 0.6) * 0.92);
+          /* 믹사모 FBX 머티리얼은 금속도가 높게 잡혀 환경광 없이 새까맣게 보인다 → 표준 PBR 로 눌러 준다 */
+          o.material.metalness = Math.min(0.22, o.material.metalness ?? 0.2);
+          o.material.roughness = Math.max(0.55, o.material.roughness ?? 0.7);
+          if ('specularIntensity' in o.material) o.material.specularIntensity = 0.35;
           o.material.side = THREE.FrontSide;
         }
       }
@@ -205,13 +207,24 @@ export class Player {
       'foot.L': ['foot.L', 'footL', 'LeftFoot'],
       'foot.R': ['foot.R', 'footR', 'RightFoot']
     };
+    /* 믹사모 리깅은 'mixamorig:LeftArm' → three 로더가 'mixamorigLeftArm' 로 만든다.
+       별칭 후보마다 접두어를 붙인 표기까지 함께 찾는다. */
+    const expand = (arr) => {
+      const out = [];
+      for (const n of arr) {
+        const cap = n.charAt(0).toUpperCase() + n.slice(1);
+        out.push(n, 'mixamorig' + n, 'mixamorig:' + n, 'mixamorig' + cap, 'mixamorig:' + cap);
+        if (n.indexOf('.') >= 0) out.push('mixamorig' + n.replace('.', ''), 'mixamorig' + cap.replace('.', ''));
+      }
+      return out;
+    };
     this.bones = {};
     const names = ['root', 'hips', 'spine', 'chest', 'neck', 'head',
       'shoulder.L', 'shoulder.R', 'upper_arm.L', 'upper_arm.R', 'forearm.L', 'forearm.R',
       'hand.L', 'hand.R', 'thigh.L', 'thigh.R', 'shin.L', 'shin.R', 'foot.L', 'foot.R'];
     for (const n of names) {
       let b = null;
-      for (const cand of (ALIAS[n] || [n])) { b = model.getObjectByName(cand); if (b) break; }
+      for (const cand of expand(ALIAS[n] || [n])) { b = model.getObjectByName(cand); if (b) break; }
       if (b) this.bones[n] = b;
     }
     this.bonesRest = {};
