@@ -4,7 +4,7 @@
    ══════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
-import { normalizeModel } from './util.js';
+import { normalizeModel, enhanceTextures } from './util.js';
 import { restyleBossMaterials, applyBossStance } from './restyle.js';
 
 const _a = new THREE.Vector3();
@@ -13,10 +13,10 @@ const _c = new THREE.Vector3();
 const _e = new THREE.Euler();
 
 const MOB_DEFS = {
-  knight: { file: 'ArmoredKnightIncense_rigged.glb', name: '향로 기사', hp: 160, speed: 2.0, dmg: 26, scale: 1.0, runes: 90 },
-  ice: { file: 'IceWarrior_rigged.glb', name: '서리 전사', hp: 190, speed: 1.75, dmg: 29, scale: 1.02, runes: 110 },
-  fox: { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', hp: 145, speed: 2.55, dmg: 24, scale: 0.99, runes: 120 },
-  bear: { file: 'ArmoredBearWarrior_rigged.glb', name: '갑주 곰', hp: 240, speed: 1.6, dmg: 33, scale: 1.15, runes: 130 }
+  knight: { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', hp: 160, speed: 2.0, dmg: 26, scale: 1.0, runes: 90 },
+  ice: { file: 'Vampire_mx.glb', name: '서리 흡혈귀', hp: 190, speed: 1.75, dmg: 29, scale: 1.02, runes: 110 },
+  fox: { file: 'Maria_mx.glb', name: '그림자 검객', hp: 145, speed: 2.55, dmg: 24, scale: 0.99, runes: 120, tint: 0x8898bb },
+  bear: { file: 'Warrok_mx.glb', name: '갑주 투사', hp: 240, speed: 1.6, dmg: 33, scale: 1.15, runes: 130 }
 };
 
 /* ── 성문 수문장(midboss_optimized) 전용 8클립 ─────────────────────
@@ -121,7 +121,9 @@ export class Enemy {
         o.frustumCulled = false;
         if (o.material) {
           o.material = o.material.clone();
+          enhanceTextures(o.material, this.game.renderer ? this.game.renderer.capabilities.getMaxAnisotropy() : 8);
           o.material.envMapIntensity = 0.8;
+          if (this.def.tint != null && o.material.color) o.material.color.multiply(new THREE.Color(this.def.tint));
           this.matList.push(o.material);
           this.baseEmissive.push(o.material.emissive ? o.material.emissive.clone() : new THREE.Color(0));
         }
@@ -172,11 +174,17 @@ export class Enemy {
       this.clips = {
         idle: find('idle') || clips[0],
         walk: find('walk') || clips[0],
-        attack: find('attack') || clips[0],
-        roar: find('roar') || clips[0]
+        run: find('run') || null,
+        attack: find('attack1') || find('attack') || clips[0],
+        roar: find('roar') || find('cast') || clips[0],
+        hit: find('hit') || null,
+        death: find('death') || null
       };
       A.idle = this.mixer.clipAction(this.clips.idle); A.idle.play(); A.idle.setEffectiveWeight(1);
       A.walk = this.mixer.clipAction(this.clips.walk); A.walk.play(); A.walk.setEffectiveWeight(0);
+      if (this.clips.run) { A.run = this.mixer.clipAction(this.clips.run); A.run.play(); A.run.setEffectiveWeight(0); }
+      if (this.clips.hit) { A.hit = this.mixer.clipAction(this.clips.hit); A.hit.setLoop(THREE.LoopOnce, 1); A.hit.clampWhenFinished = true; A.hit.setEffectiveWeight(0); }
+      if (this.clips.death) { A.death = this.mixer.clipAction(this.clips.death); A.death.setLoop(THREE.LoopOnce, 1); A.death.clampWhenFinished = true; A.death.setEffectiveWeight(0); }
       A.attack = this.mixer.clipAction(this.clips.attack); A.attack.setLoop(THREE.LoopOnce, 1);
       A.attack.clampWhenFinished = true; A.attack.setEffectiveWeight(0);
       A.roar = this.mixer.clipAction(this.clips.roar); A.roar.setLoop(THREE.LoopOnce, 1);
@@ -256,7 +264,7 @@ export class Enemy {
     this.pattern = null;
     this.riposteUntil = 0;
     this._stopAtk();
-    if (this.gate && this.actions.hit) {
+    if (this.actions.hit) {
       this.actions.hit.reset();
       this.actions.hit.setEffectiveTimeScale(1);
       this.actions.hit.setEffectiveWeight(1);
@@ -272,7 +280,7 @@ export class Enemy {
     this.state = 'dead';
     this.deathT = 0;
     this._stopAtk();
-    if (this.gate && this.actions.death) {
+    if (this.actions.death) {
       this.actions.death.reset();
       this.actions.death.setEffectiveTimeScale(this.phase === 2 ? 0.9 : 1);
       this.actions.death.setEffectiveWeight(1);
@@ -364,9 +372,14 @@ export class Enemy {
     const A = this.actions;
     const attacking = this.state === 'windup' || this.state === 'active';
     const baseW = attacking ? 0.0 : 1.0;
+    const runMix = A.run ? Math.max(0, Math.min(1, (spd - 1.6) / 1.4)) : 0;
     A.idle.setEffectiveWeight((1 - w) * baseW);
-    A.walk.setEffectiveWeight(w * baseW);
-    A.walk.setEffectiveTimeScale(Math.max(0.6, spd / 2.2));
+    A.walk.setEffectiveWeight(w * baseW * (1 - runMix));
+    A.walk.setEffectiveTimeScale(Math.max(0.6, Math.min(1.9, spd / 1.5)));
+    if (A.run) {
+      A.run.setEffectiveWeight(w * baseW * runMix);
+      A.run.setEffectiveTimeScale(Math.max(0.8, Math.min(1.8, spd / 2.6)));
+    }
     if (this.state === 'stagger') {
       A.idle.setEffectiveWeight(1 - w); A.walk.setEffectiveWeight(w);
     }
@@ -702,7 +715,7 @@ export class Enemy {
 
   updateDeath(dt) {
     this.deathT += dt;
-    if (this.gate && this.actions.death) {
+    if (this.actions.death) {
       // 사망 클립(무릎 → 붕괴) 재생 후 서서히 사라진다
       if (this.deathT < 1.7) {
         this.mixer.update(dt);

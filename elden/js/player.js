@@ -7,32 +7,33 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
 import { SlashTrail } from './vfx.js';
-import { normalizeModel } from './util.js';
+import { normalizeModel, enhanceTextures } from './util.js';
 import { WEAPONS, ENCHANTS } from './gear.js';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _v4 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
-const GRAVITY = -22;
-const STEP_UP = 0.62;
-/* 점프: 약 1.3m 상승(정점 0.34s), 착지 판정은 지형 높이 기준 */
-const JUMP_V = 7.6;
+const GRAVITY = -28;
+const STEP_UP = 0.8;
+/* 점프: 약 1.2m 상승(정점 0.29s) — 묵직하고 빠른 체공 */
+const JUMP_V = 8.2;
 const JUMP_STAMINA = 5;
 const PLUNGE_STAMINA = 14;
 
 export const CLASSES = {
   knight: {
-    key: 'knight', file: 'Knight_rigged.glb', name: '방랑 기사', en: 'VAGABOND KNIGHT',
-    desc: '균형 잡힌 검과 방패 없는 맨몸. 가장 정직한 소울의 길.',
-    stats: [3, 3, 4], hp: 130, stamina: 110, atk: 1.0, color: 0x9fb6d8, height: 1.78, weapon: 'straight'
+    key: 'knight', file: 'Paladin_mx.glb', name: '방랑 기사', en: 'VAGABOND KNIGHT',
+    desc: '판금 갑주에 검 한 자루. 가장 정직한 소울의 길.',
+    stats: [3, 3, 4], hp: 130, stamina: 110, atk: 1.0, color: 0x9fb6d8, height: 1.86, weapon: 'straight'
   },
   crystal: {
-    key: 'crystal', file: 'CrystalKnight_rigged.glb', name: '수정 기사', en: 'CRYSTAL KNIGHT',
+    key: 'crystal', file: 'Maria_mx.glb', name: '수정 기사', en: 'CRYSTAL KNIGHT',
     desc: '무거운 수정 대검. 느리지만 한 번의 강타가 전부를 가른다.',
-    stats: [4, 2, 5], hp: 145, stamina: 100, atk: 1.18, color: 0x8fd8e8, height: 1.86, weapon: 'great'
+    stats: [4, 2, 5], hp: 145, stamina: 100, atk: 1.18, color: 0x8fd8e8, height: 1.8, weapon: 'great'
   },
   samurai: {
     key: 'samurai', file: 'CyberSamurai_rigged.glb', name: '유랑 사무라이', en: 'RONIN SAMURAI',
@@ -113,6 +114,8 @@ export class Player {
 
     this.state = 'idle';
     this.stateT = 0;
+    this.moveMag = 0;
+    this.moveDirX = 0; this.moveDirZ = 0;
     this.attackIndex = 0;
     this.comboQueued = false;
     this.hitDone = false;
@@ -171,6 +174,7 @@ export class Player {
         o.frustumCulled = false;
         if (o.material) {
           o.material = o.material.clone();
+          enhanceTextures(o.material, this.game.renderer ? this.game.renderer.capabilities.getMaxAnisotropy() : 8);
           o.material.envMapIntensity = 0.85;
           o.material.metalness = Math.min(1, (o.material.metalness ?? 0.4) * 1.05);
           o.material.roughness = Math.max(0.25, (o.material.roughness ?? 0.6) * 0.92);
@@ -216,30 +220,49 @@ export class Player {
     // animations
     this.mixer = new THREE.AnimationMixer(model);
     const clips = gltf.animations || [];
-    const find = (n) => clips.find(c => c.name.toLowerCase().indexOf(n) >= 0);
+    const normName = (c) => String(c.name || '').toLowerCase();
+    const find = (n) => clips.find(c => normName(c) === n) || clips.find(c => normName(c).indexOf(n) >= 0);
+    /* 믹사모 리깅(Attack1/2/3 · Run · Guard · Hit · Death · Jump · Cast) 우선,
+       없으면 예전 4클립(Idle/Walk/Attack/Roar) 리깅으로 동작한다. */
+    this.mixamo = !!(find('attack1') || find('run'));
     const idleClip = find('idle') || clips[0];
     const walkClip = find('walk') || idleClip;
-    const atkClip = find('attack') || idleClip;
-    const roarClip = find('roar') || atkClip;
+    const runClip = find('run') || walkClip;
+    const atkClip = find('attack1') || find('attack') || idleClip;
+    const roarClip = find('cast') || find('roar') || atkClip;
+    const guardClip = find('guard') || null;
+    const hitClip = find('hit') || null;
+    const deathClip = find('death') || null;
+    const jumpClip = find('jump') || null;
 
-    this.clips = { idle: idleClip, walk: walkClip, attack: atkClip, roar: roarClip };
+    this.clips = {
+      idle: idleClip, walk: walkClip, run: runClip, attack: atkClip, roar: roarClip,
+      guard: guardClip, hit: hitClip, death: deathClip, jump: jumpClip
+    };
 
     const A = this.actions;
     A.idle = this.mixer.clipAction(idleClip); A.idle.play(); A.idle.setEffectiveWeight(1);
     A.walk = this.mixer.clipAction(walkClip); A.walk.play(); A.walk.setEffectiveWeight(0);
+    A.run = this.mixer.clipAction(runClip); A.run.play(); A.run.setEffectiveWeight(0);
 
-    const mirrored = mirrorClipToLeft(atkClip);
-    const d = mirrored.duration || 1.33;
-    const third = d / 3;
-    this.swing = {
-      1: subclipSec(mirrored, 0, third * 1.06, 'swing1'),
-      2: subclipSec(mirrored, third * 1.02, third * 2.08, 'swing2'),
-      3: subclipSec(mirrored, third * 2.04, d, 'swing3')
-    };
+    /* 공격 3연: 믹사모 클립이 있으면 그대로, 없으면 한 클립을 3등분해 미러링 */
+    let sw1 = find('attack1'), sw2 = find('attack2'), sw3 = find('attack3');
+    if (!sw2 || !sw3) {
+      const mirrored = mirrorClipToLeft(atkClip);
+      const d = mirrored.duration || 1.33;
+      const third = d / 3;
+      sw1 = subclipSec(mirrored, 0, third * 1.06, 'swing1');
+      sw2 = subclipSec(mirrored, third * 1.02, third * 2.08, 'swing2');
+      sw3 = subclipSec(mirrored, third * 2.04, d, 'swing3');
+      this.swordHand = 'L';
+    } else {
+      this.swordHand = 'R';
+    }
+    this.swing = { 1: sw1, 2: sw2, 3: sw3 };
     this.roarClip = roarClip;
-    A.swing1 = this.mixer.clipAction(this.swing[1]);
-    A.swing2 = this.mixer.clipAction(this.swing[2]);
-    A.swing3 = this.mixer.clipAction(this.swing[3]);
+    A.swing1 = this.mixer.clipAction(sw1);
+    A.swing2 = this.mixer.clipAction(sw2);
+    A.swing3 = this.mixer.clipAction(sw3);
     for (const k of ['swing1', 'swing2', 'swing3']) {
       A[k].setEffectiveWeight(0);
       A[k].setLoop(THREE.LoopOnce, 1);
@@ -247,6 +270,17 @@ export class Player {
     }
     A.idle.setLoop(THREE.LoopRepeat, Infinity);
     A.walk.setLoop(THREE.LoopRepeat, Infinity);
+    A.run.setLoop(THREE.LoopRepeat, Infinity);
+
+    /* 보조 클립(가드·피격·사망·점프) */
+    for (const [key, clip] of [['guard', guardClip], ['hit', hitClip], ['death', deathClip], ['jump', jumpClip]]) {
+      if (!clip) { A[key] = null; continue; }
+      const a = this.mixer.clipAction(clip);
+      A[key] = a;
+      a.setEffectiveWeight(0);
+      if (key === 'guard') { a.setLoop(THREE.LoopRepeat, Infinity); a.play(); }
+      else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+    }
 
     // weapon trail anchors (hand → outward along arm)
     this.lastTrailA = new THREE.Vector3();
@@ -326,7 +360,7 @@ export class Player {
   }
 
   /* ── main update ───────────────────────────────────────────────── */
-  update(dt, input, camYaw) {
+  update(dt, input, camYaw, camera) {
     const world = this.game.world;
     if (this.dead) { this.updateDead(dt); return; }
     if (this.buffer) { this.buffer.t -= dt; if (this.buffer.t <= 0) this.buffer = null; }
@@ -352,16 +386,27 @@ export class Player {
     this.sprinting = input.sprint && mag > 0.55 && this.stamina > 1 &&
       (this.state === 'idle' || this.state === 'move' || this.state === 'sprint');
 
-    // camera-relative direction
+    // camera-relative direction — 카메라가 실제로 보는 방향을 기준으로 계산한다
+    // (1·3인칭 모두 yaw 0, ±π/2, π에서 WASD/스틱 방향이 화면과 일치)
     let dirX = 0, dirZ = 0;
     if (mag > 0.06) {
-      const s = Math.sin(camYaw), c = Math.cos(camYaw);
-      /* 카메라 전방 = (sin, cos), 화면 오른쪽 = (-cos, sin) */
-      dirX = -mx * c + mz * s;
-      dirZ = mx * s + mz * c;
+      let fx, fz;
+      if (camera && camera.getWorldDirection) {
+        camera.getWorldDirection(_v4);
+        _v4.y = 0;
+        if (_v4.lengthSq() < 1e-6) { fx = Math.sin(camYaw); fz = Math.cos(camYaw); }
+        else { _v4.normalize(); fx = _v4.x; fz = _v4.z; }
+      } else {
+        fx = Math.sin(camYaw); fz = Math.cos(camYaw);
+      }
+      /* right = fwd × up = (-fz, 0, fx) */
+      dirX = fx * mz - fz * mx;
+      dirZ = fz * mz + fx * mx;
       const l = Math.hypot(dirX, dirZ) || 1;
       dirX /= l; dirZ /= l;
     }
+    this.moveDirX = dirX; this.moveDirZ = dirZ;
+    this.moveMag = mag;
 
     this.moving = mag > 0.06;
 
@@ -460,7 +505,7 @@ export class Player {
     } else if (this.moving && this.state !== 'attack' && this.state !== 'roll') {
       this.targetYaw = Math.atan2(dirX, dirZ);
     }
-    const turnRate = (this.state === 'attack') ? 5.0 : (this.state === 'roll' ? 6.5 : 13.0);
+    const turnRate = (this.state === 'attack') ? 9.0 : (this.state === 'roll' ? 8.5 : 16.0);
     let dyaw = this.targetYaw - this.yaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
@@ -477,7 +522,7 @@ export class Player {
 
   /* ── locomotion ────────────────────────────────────────────────── */
   groundMove(dt, dirX, dirZ, mag, world) {
-    const targetSpeed = mag * (this.sprinting ? 6.9 : 4.15);
+    const targetSpeed = mag * (this.sprinting ? 6.8 : 4.2);
     const accel = this.grounded ? 34 : 10;
     const vx = dirX * targetSpeed, vz = dirZ * targetSpeed;
     this.vel.x += (vx - this.vel.x) * Math.min(1, accel * dt);
@@ -493,26 +538,30 @@ export class Player {
 
   moveWithCollision(dt, world) {
     const p = this.pos;
+    const feet = p.y;
+    const stepH = STEP_UP;
+    const canGo = (nx, nz) => {
+      if (world.veilAt && world.veilAt(nx, nz, feet)) return false;
+      if (world.isBlocked(nx, nz, feet)) return false;
+      const g = world.stepGround ? world.stepGround(nx, nz, feet) : world.ground(nx, nz, feet);
+      if (g > -9 && g - feet > stepH) return false;
+      return true;
+    };
     const nx = p.x + this.vel.x * dt;
     const nz = p.z + this.vel.z * dt;
-    const feet = p.y;
-    const gcur = world.ground(p.x, p.z, p.y);
-    // slope / step check
-    const gh = world.ground(nx, nz, p.y);
-    let blocked = false;
-    if (gh > -9) {
-      if (gh - feet > STEP_UP) blocked = true;
-      if (this.grounded && gh - gcur > 0.72) blocked = true;
-    }
-    // 안개 문 / 결계 베일
-    if (world.veilAt && world.veilAt(nx, nz, feet)) blocked = true;
-    if (!blocked && !world.isBlocked(nx, nz, feet)) {
-      p.x = nx; p.z = nz;
+    let movedX = false, movedZ = false;
+    if (canGo(nx, nz)) {
+      p.x = nx; p.z = nz; movedX = movedZ = true;
     } else {
-      // slide along X
-      if (!world.isBlocked(nx, p.z, feet) && !(world.veilAt && world.veilAt(nx, p.z, feet)) && world.ground(nx, p.z, feet) - feet <= STEP_UP) { p.x = nx; this.vel.z *= 0.5; }
-      else if (!world.isBlocked(p.x, nz, feet) && !(world.veilAt && world.veilAt(p.x, nz, feet)) && world.ground(p.x, nz, feet) - feet <= STEP_UP) { p.z = nz; this.vel.x *= 0.5; }
-      else { this.vel.x *= 0.2; this.vel.z *= 0.2; }
+      /* 축 분리 슬라이딩: 벽에 닿아도 X/Z 중 가능한 축으로 미끄러진다 */
+      if (canGo(nx, p.z)) { p.x = nx; this.vel.z *= 0.35; movedX = true; }
+      else if (canGo(p.x, nz)) { p.z = nz; this.vel.x *= 0.35; movedZ = true; }
+      else { this.vel.x *= 0.15; this.vel.z *= 0.15; }
+    }
+    /* 계단·낮은 단차: 0.8m 이하는 걸어서 올라간다 */
+    if ((movedX || movedZ) && this.grounded) {
+      const g = world.stepGround ? world.stepGround(p.x, p.z, feet) : world.ground(p.x, p.z, feet);
+      if (g > -9 && g > feet + 0.02 && g - feet <= stepH) { p.y = g; this.vel.y = 0; }
     }
     // world bounds
     const b = world.bounds;
@@ -545,23 +594,37 @@ export class Player {
   /* ── 점프 ──────────────────────────────────────────────────────── */
   startJump() {
     if (!this.grounded || this.state === 'roll') return false;
+    /* 입력 방향이 있으면 즉시 그쪽을 바라보고 뛰다 */
+    if (this.moveMag > 0.2) { this.yaw = this.targetYaw = Math.atan2(this.moveDirX, this.moveDirZ); }
     this.vel.y = JUMP_V;
     this.grounded = false;
     this.airT = 0;
     this.plungeHit = false;
     this.stamina = Math.max(0, this.stamina - JUMP_STAMINA);
     this.staminaDelay = 0.35;
-    this.game.audio.play('dash', { vol: 0.28, rate: 1.35 });
-    this.game.vfx.dustBurst(this.pos, 8, 0.9, 0.34);
+    const ja = this.actions.jump;
+    if (ja) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(0);
+      if (this.actions.guard) this.actions.guard.setEffectiveWeight(0);
+      ja.reset();
+      ja.setEffectiveTimeScale(1.15);
+      ja.setEffectiveWeight(1);
+      ja.play();
+    }
+    if (this.moveMag > 0.2) { this.vel.x = this.moveDirX * 3.1; this.vel.z = this.moveDirZ * 3.1; }
+    /* 점프음은 거슬리지 않게 아주 작은 저역 발구름만 */
+    this.game.audio.play('land', { vol: 0.09, rate: 1.45, rev: 0.1 });
+    this.game.vfx.dustBurst(this.pos, 6, 0.7, 0.3);
     return true;
   }
 
   onLand() {
     const v = -this.fallSpeed;
+    if (this.actions.jump) this.actions.jump.fadeOut(0.12);
     if (v < 3.2) return;
     const k = Math.min(1, (v - 3.2) / 9);
     this.game.vfx.dustBurst(this.pos, 6 + Math.round(10 * k), 0.8 + k, 0.4);
-    this.game.audio.play('land', { vol: 0.3 + 0.4 * k, rate: 1.05 });
+    this.game.audio.play('land', { vol: 0.12 + 0.2 * k, rate: 1.05 });
     if (v > 9) {
       this.game.cameraRig.shake(0.4 + 0.3 * k, 0.22);
       this.game.hitstop(0.03);
@@ -732,6 +795,14 @@ export class Player {
     this.heavy = heavy;
     this.hitDone = false;
     this.comboWindow = false;
+    /* 즉각 회전: 이동 입력 방향(또는 록온 대상)으로 바로 돌아간다 */
+    if (this.lockTarget && this.lockTarget.alive) {
+      _v2.copy(this.lockTarget.pos).sub(this.pos);
+      this.yaw = this.targetYaw = Math.atan2(_v2.x, _v2.z);
+    } else if (this.moveMag > 0.2) {
+      this.yaw = this.targetYaw = Math.atan2(this.moveDirX, this.moveDirZ);
+    }
+    this.root.rotation.y = this.yaw;
     const w = this.weapon;
     this.stamina = Math.max(0, this.stamina - (heavy ? 30 : 14) * w.stam);
     this.staminaDelay = 0.55;
@@ -789,6 +860,13 @@ export class Player {
     if (input.roll) this.pushBuffer('roll');
     if (input.parry) this.pushBuffer('parry');
 
+    /* 후딜 후반부 캔슬: 구르기 · 가드로 부드럽게 이어진다 */
+    if (t >= this.attackDur * 0.45 && this.buffer && this.buffer.act === 'roll' && this.stamina >= 18) {
+      this.buffer = null; this.curTrail.end(); this.startRoll(); return;
+    }
+    if (t >= this.attackDur * 0.52 && input.guard && this.stamina > 6 && this.game.time > this.guardBrokenUntil) {
+      this.curTrail.end(); this.startGuard(); return;
+    }
     if (t >= this.endAt) {
       if (this.buffer && this.buffer.act === 'light' && this.stamina >= 14) {
         this.buffer = null;
@@ -838,7 +916,10 @@ export class Player {
   }
 
   sampleTrail() {
-    const hand = this.bones['hand.L'], sh = this.bones['upper_arm.L'];
+    const handKey = this.swordHand === 'L' ? 'hand.L' : 'hand.R';
+    const armKey = this.swordHand === 'L' ? 'upper_arm.L' : 'upper_arm.R';
+    const hand = this.bones[handKey] || this.bones['hand.L'];
+    const sh = this.bones[armKey] || this.bones['upper_arm.L'];
     if (!hand || !sh) return;
     this.root.updateMatrixWorld(true);
     _v2.setFromMatrixPosition(hand.matrixWorld);
@@ -890,42 +971,47 @@ export class Player {
     this.stamina = Math.max(0, this.stamina - 18);
     this.staminaDelay = 0.6;
     this.invuln = 0.42;
-    this.rollDir = _v2.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)).clone();
-    // direction from input if any
-    this.rollSpeed = 7.6;
+    /* 입력이 있으면 그 방향(카메라 기준), 없으면 바라보는 방향으로 치고 나간다 */
+    let dx = Math.sin(this.yaw), dz = Math.cos(this.yaw);
+    if (this.moveMag > 0.18) { dx = this.moveDirX; dz = this.moveDirZ; }
+    this.rollDir = _v2.set(dx, 0, dz).clone().normalize();
+    this.yaw = this.targetYaw = Math.atan2(this.rollDir.x, this.rollDir.z);
+    this.root.rotation.y = this.yaw;
+    this.rollSpeed = 8.5;
+    this.rollEnd = 4.5;
     this.vel.x = this.rollDir.x * this.rollSpeed;
     this.vel.z = this.rollDir.z * this.rollSpeed;
     this.rollTilt = 0;
-    this.game.audio.play('dash', { vol: 0.55, rate: 0.95 + Math.random() * 0.1 });
+    if (this.actions.jump) this.actions.jump.fadeOut(0.1);
+    this.game.audio.play('dash', { vol: 0.45, rate: 0.95 + Math.random() * 0.1 });
     this.game.vfx.dustBurst(this.pos, 12, 1.2, 0.42);
     this.curTrail.end();
   }
 
   updateRoll(dt, dirX, dirZ) {
     const t = this.stateT;
-    const k = Math.min(1, t / 0.55);
-    const sp = this.rollSpeed * (1 - k) * (1 - k) + 1.2;
-    // steering during roll (first 60%)
-    if (t < 0.34) {
-      if (Math.hypot(dirX, dirZ) > 0.2) {
-        this.targetYaw = Math.atan2(dirX, dirZ);
-        this.rollDir.x += dirX * dt * 3.2; this.rollDir.z += dirZ * dt * 3.2;
-        const l = Math.hypot(this.rollDir.x, this.rollDir.z) || 1;
-        this.rollDir.x /= l; this.rollDir.z /= l;
-      }
+    /* 0.42초 감속 임펄스: 8.5 → 4.5 m/s, 총 약 2.7m 전진 */
+    const k = Math.min(1, t / 0.42);
+    let sp = this.rollSpeed + (this.rollEnd - this.rollSpeed) * k;
+    if (t > 0.42) sp = Math.max(0, this.rollEnd * (1 - (t - 0.42) / 0.12));
+    /* 초반 살짝 방향 보정 */
+    if (t < 0.16 && Math.hypot(dirX, dirZ) > 0.25) {
+      this.rollDir.x += dirX * dt * 2.4; this.rollDir.z += dirZ * dt * 2.4;
+      const l = Math.hypot(this.rollDir.x, this.rollDir.z) || 1;
+      this.rollDir.x /= l; this.rollDir.z /= l;
     }
     this.vel.x = this.rollDir.x * sp;
     this.vel.z = this.rollDir.z * sp;
     this.moveWithCollision(dt, this.game.world);
 
     // visual tumble
-    const p = Math.min(1, t / 0.52);
+    const p = Math.min(1, t / 0.44);
     this.rollTilt = p * Math.PI * 2;
     this.model.rotation.x = -this.rollTilt * 0.92;
-    this.model.position.y = this.norm.baseY - Math.sin(p * Math.PI) * 0.32;
-    if (t > 0.1 && t < 0.2) this.game.vfx.dustBurst(this.pos, 5, 0.8, 0.5);
+    this.model.position.y = this.norm.baseY - Math.sin(p * Math.PI) * 0.34;
+    if (t > 0.06 && t < 0.18) this.game.vfx.dustBurst(this.pos, 5, 0.8, 0.5);
 
-    if (t >= 0.58) {
+    if (t >= 0.56) {
       this.model.rotation.x = 0;
       this.model.position.y = this.norm.baseY;
       this.state = 'idle';
@@ -970,7 +1056,18 @@ export class Player {
     this.state = 'guard';
     this.stateT = 0;
     this.vel.multiplyScalar(0.25);
+    const a = this.actions && this.actions.guard;
+    if (a) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(0);
+      a.reset(); a.setEffectiveTimeScale(1); a.setEffectiveWeight(1); a.play(); a.fadeIn(0.12);
+    }
     this.game.audio.play('uiClick', { vol: 0.18, rate: 0.7 });
+  }
+
+  endGuard() {
+    if (this.actions && this.actions.guard) this.actions.guard.fadeOut(0.14);
+    this.state = 'idle';
+    this.stateT = 0;
   }
 
   updateGuard(dt, dirX, dirZ, mag, input) {
@@ -998,7 +1095,7 @@ export class Player {
       this.startAttack(1);
       return;
     }
-    if (!input.guard && this.stateT > 0.08) { this.state = 'idle'; this.stateT = 0; }
+    if (!input.guard && this.stateT > 0.08) { this.endGuard(); }
   }
 
   /* 막은 직후 강공격 → 가드 카운터 */
@@ -1134,6 +1231,14 @@ export class Player {
       this.model.rotation.x = 0;
       this.curTrail.end();
       for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].fadeOut(0.1);
+      const hit = this.actions.hit;
+      if (hit) {
+        hit.reset();
+        hit.setEffectiveTimeScale(opts.heavy ? 0.9 : 1.15);
+        hit.setEffectiveWeight(1);
+        hit.play();
+        this.hurtDur = Math.max(this.hurtDur, Math.min(0.7, hit.getClip().duration * (opts.heavy ? 0.8 : 0.55)));
+      }
       if (fromPos) {
         _v2.copy(this.pos).sub(fromPos); _v2.y = 0; _v2.normalize();
         this.vel.x = _v2.x * 3.4; this.vel.z = _v2.z * 3.4;
@@ -1155,22 +1260,40 @@ export class Player {
     this.state = 'dead';
     this.hp = 0;
     this.model.rotation.x = 0;
+    const d = this.actions && this.actions.death;
+    if (d) {
+      for (const k of ['swing1', 'swing2', 'swing3']) this.actions[k].setEffectiveWeight(0);
+      if (this.actions.guard) this.actions.guard.setEffectiveWeight(0);
+      if (this.actions.jump) this.actions.jump.setEffectiveWeight(0);
+      d.reset(); d.setEffectiveTimeScale(1); d.setEffectiveWeight(1); d.play();
+    }
     this.game.onPlayerDeath(reason);
   }
 
   updateDead(dt) {
-    // collapse
     const t = (this._deadT = (this._deadT || 0) + dt);
-    const k = Math.min(1, t / 0.7);
-    this.model.rotation.x = -k * Math.PI * 0.46;
-    this.model.position.y = (this.norm ? this.norm.baseY : 0) - k * 0.72;
+    if (this.actions && this.actions.death) {
+      /* 모c캡 사망 클립이 자세를 맡는다 */
+      this.mixer.update(dt);
+    } else {
+      const k = Math.min(1, t / 0.7);
+      this.model.rotation.x = -k * Math.PI * 0.46;
+      this.model.position.y = (this.norm ? this.norm.baseY : 0) - k * 0.72;
+    }
     this.pos.y = Math.max(this.pos.y, this.game.world.ground(this.pos.x, this.pos.z, this.pos.y + 2));
+  }
+
+  setFPV(on) {
+    this.fpv = !!on;
+    if (this.model) this.model.visible = !on;
   }
 
   revive() {
     this._deadT = 0;
     this.model.rotation.set(0, 0, 0);
-    this.model.position.set(0, 0, 0);
+    this.model.position.set(0, this.norm ? this.norm.baseY : 0, 0);
+    if (this.actions && this.actions.death) this.actions.death.setEffectiveWeight(0);
+    if (this.actions && this.actions.hit) this.actions.hit.setEffectiveWeight(0);
   }
 
   /* ── animation blend ──────────────────────────────────────────── */
@@ -1183,11 +1306,21 @@ export class Player {
 
     const attacking = this.state === 'attack' || this.state === 'plunge';
     const rolling = this.state === 'roll';
-    const baseW = attacking || rolling ? 0.12 : 1.0;
+    const airborne = !this.grounded && !rolling;
+    const baseW = attacking || rolling ? 0.1 : 1.0;
     const w = this.speedNorm;
-    A.idle.setEffectiveWeight((1 - w) * baseW);
-    A.walk.setEffectiveWeight(w * baseW);
-    A.walk.setEffectiveTimeScale(Math.max(0.65, this.sprinting ? 1.45 : 1.0) * (0.75 + spd / 5.5));
+    /* 걷기 ↔ 달리기 모c캡 불렌딩 (약 3.4m/s 를 경계로) */
+    const runMix = Math.max(0, Math.min(1, (spd - 3.2) / 2.4));
+    const airW = airborne && A.jump ? Math.min(1, this.airT / 0.08) : 0;
+    A.idle.setEffectiveWeight((1 - w) * baseW * (1 - airW));
+    A.walk.setEffectiveWeight(w * baseW * (1 - runMix) * (1 - airW));
+    A.walk.setEffectiveTimeScale(Math.max(0.7, Math.min(2.1, spd / 1.6)));
+    if (A.run) {
+      A.run.setEffectiveWeight(w * baseW * runMix * (1 - airW));
+      A.run.setEffectiveTimeScale(Math.max(0.85, Math.min(1.9, spd / 3.1)));
+    }
+    if (A.jump) A.jump.setEffectiveWeight(airW);
+    if (A.guard) A.guard.setEffectiveWeight(this.state === 'guard' ? 1 : 0);
 
     this.mixer.update(dt);
 
@@ -1198,7 +1331,8 @@ export class Player {
     } else if (this.state === 'hurt') {
       this.applyPoseOffsets('hurt');
     } else if (this.state === 'guard') {
-      this.guardPose(1);
+      /* 모c캡 가드 클립이 있으면 절차적 자세는 최소한만 얹는다 */
+      if (!A.guard) this.guardPose(1);
     } else if (this.state === 'guardCounter') {
       this.guardPose(Math.max(0, 1 - this.stateT / 0.14));
     } else if (!this.grounded) {

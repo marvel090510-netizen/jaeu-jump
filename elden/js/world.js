@@ -528,10 +528,13 @@ export class World {
     return h < -9990 ? -10 : h;
   }
 
+  /* 계단·낮은 단차는 벽으로 보지 않는다: 판정 밴드를 무릎(0.8m) 위에서 시작 */
+  static get STEP_BAND() { return 0.8; }
+
   /* circle-vs-wall resolution → writes out {x,z} */
   resolve(pos, radius, feetY) {
     const g = this.grid;
-    const y0 = feetY + 0.35, y1 = feetY + 1.65;
+    const y0 = feetY + 0.8, y1 = feetY + 1.75;
     const probes = 4;
     for (let it = 0; it < 2; it++) {
       let moved = false;
@@ -582,7 +585,13 @@ export class World {
   }
 
   isBlocked(x, z, feetY) {
-    return this.grid.wallAt(x, z, feetY + 0.35, feetY + 1.65);
+    return this.grid.wallAt(x, z, feetY + 0.8, feetY + 1.75);
+  }
+
+  /* 한 걸음으로 올라갈 수 있는 지면 높이 (계단·단차용, 발 기준 +0.9m까지 탐색) */
+  stepGround(x, z, feetY) {
+    const h = this.grid.height(x, z, feetY + 0.9);
+    return h < -9990 ? -10 : h;
   }
 
   raySafeT(x0, y0, z0, x1, y1, z1) {

@@ -34,3 +34,25 @@ export function normalizeModel(model, targetHeight) {
   // 머리 위 여유(투구·뿔) 약간
   return { scale: s, baseY, height: targetHeight, rawHeight: h };
 }
+
+/** 텍스처 필터링 보강: 밉맵 + 이방성 필터로 비스듬한 면의 번짐/계단을 줄인다 */
+export function enhanceTextures(material, maxAniso = 8) {
+  if (!material) return;
+  const aniso = Math.min(8, maxAniso || 8);
+  const tune = (t, srgb) => {
+    if (!t) return;
+    t.anisotropy = aniso;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
+  };
+  tune(material.map, true);
+  tune(material.emissiveMap, true);
+  tune(material.normalMap, false);
+  tune(material.roughnessMap, false);
+  tune(material.metalnessMap, false);
+  tune(material.aoMap, false);
+  material.needsUpdate = true;
+}

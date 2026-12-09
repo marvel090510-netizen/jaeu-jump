@@ -57,6 +57,18 @@ class CameraRig {
     this.orbitA = 0;
     this.zoom = 1;
     this.zoomTarget = 1;
+    this.fpv = false;
+    this.shoulder = 0.55;
+    this._tSm = 1;
+    this._pivotSm = new THREE.Vector3();
+    this._pivotInit = false;
+  }
+
+  setFPV(on) {
+    this.fpv = !!on;
+    if (this.fpv) {
+      this.tPitch = Math.max(-0.9, Math.min(0.9, this.tPitch));
+    }
   }
 
   /* 보스 막타 연출용 줌인 */
@@ -77,9 +89,10 @@ class CameraRig {
   onInput(delta, sens = 0.0026) {
     this.tYaw -= delta.dx * sens;
     this.tPitch += delta.dy * sens;
-    this.tPitch = Math.max(-0.32, Math.min(1.02, this.tPitch));
+    const lim = this.fpv ? 1.15 : 1.02;
+    this.tPitch = Math.max(-lim, Math.min(lim, this.tPitch));
     if (delta.wheel) {
-      this.tDist = Math.max(2.6, Math.min(8.5, this.tDist + delta.wheel * 0.0022));
+      this.tDist = Math.max(3.6, Math.min(8.5, this.tDist + delta.wheel * 0.0022));
     }
   }
 
@@ -100,17 +113,22 @@ class CameraRig {
     }
 
     // lock-on camera framing
-    if (lockTarget && lockTarget.alive) {
+    if (lockTarget && lockTarget.alive && !this.fpv) {
       const dx = lockTarget.pos.x - player.pos.x;
       const dz = lockTarget.pos.z - player.pos.z;
       const want = Math.atan2(dx, dz);
       let d = want - this.tYaw;
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
-      this.tYaw += d * Math.min(1, 6.5 * dt);
-      const ty = 0.16 + Math.min(0.3, Math.max(0, Math.hypot(dx, dz) - 4) * 0.02);
-      this.tPitch += (ty - this.tPitch) * Math.min(1, 4 * dt);
-      this.tDist += (6.0 - this.tDist) * Math.min(1, 2.2 * dt);
+      this.tYaw += d * Math.min(1, 5.2 * dt);
+      /* 대상이 크면(보스) 피치를 올려 잘리지 않게 프레이밍 */
+      const dHor = Math.hypot(dx, dz);
+      const eyeY = player.pos.y + 1.5;
+      const tgtH = (lockTarget.norm && lockTarget.norm.height) || lockTarget.height || 2;
+      const tgtY = lockTarget.pos.y + tgtH * 0.55;
+      const wantPitch = Math.max(-0.1, Math.min(0.6, -Math.atan2(tgtY - eyeY, Math.max(1.5, dHor))));
+      this.tPitch += (wantPitch - this.tPitch) * Math.min(1, 3.4 * dt);
+      this.tDist += (5.0 - this.tDist) * Math.min(1, 2.2 * dt);
     }
 
     // smooth
@@ -127,7 +145,10 @@ class CameraRig {
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, 3.4 * dt);
 
     const pivot = this._pivot.copy(player.pos);
-    pivot.y += 1.5;
+    pivot.y += 1.45;
+    if (!this._pivotInit) { this._pivotSm.copy(pivot); this._pivotInit = true; }
+    this._pivotSm.lerp(pivot, Math.min(1, 16 * dt));
+    pivot.copy(this._pivotSm);
     if (lockTarget && lockTarget.alive) {
       // aim at mid-point between player and foe for framing
       const dx = lockTarget.pos.x - player.pos.x, dz = lockTarget.pos.z - player.pos.z;
@@ -136,15 +157,39 @@ class CameraRig {
       pivot.y += Math.min(0.5, d * 0.02);
     }
 
+    /* 1인칭: 눈 높이 고정 시점 */
+    if (this.fpv) {
+      const cp0 = Math.cos(this.pitch), sp0 = Math.sin(this.pitch);
+      cam.position.set(player.pos.x, player.pos.y + 1.58, player.pos.z);
+      cam.lookAt(
+        cam.position.x + Math.sin(this.yaw) * cp0,
+        cam.position.y - sp0,
+        cam.position.z + Math.cos(this.yaw) * cp0
+      );
+      if (this.shakeT > 0) {
+        this.shakeT -= dt;
+        const k = Math.max(0, this.shakeT / this.shakeDur);
+        const a = this.shakeAmp * k * k;
+        cam.position.y += Math.sin(performance.now() * 0.02) * a * 0.12;
+        if (this.shakeT <= 0) this.shakeAmp = 0;
+      }
+      this.setFov();
+      return;
+    }
+
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const dir = this._dir.set(Math.sin(this.yaw) * cp, -sp, Math.cos(this.yaw) * cp);
     const effDist = this.dist * this.zoom;
+    /* 어깨 너머 시점: 오른쪽으로 살짝 비켜 세워 캐릭터가 시야를 덜 가리게 */
+    const hLen = Math.hypot(dir.x, dir.z) || 1;
+    const rx = -dir.z / hLen, rz = dir.x / hLen;
     const desired = this._desired.copy(pivot).addScaledVector(dir, -effDist);
+    desired.x += rx * this.shoulder; desired.z += rz * this.shoulder;
 
-    // wall / terrain collision (벽 안으로 파고들면 추가로 당긴다)
+    // wall / terrain collision (벽 안으로 파고들면 추가로 당긴다 — 부드럽게 수렴)
     if (this.world) {
       let t = this.world.raySafeT(pivot.x, pivot.y, pivot.z, desired.x, desired.y, desired.z);
-      t = Math.max(0.16, t);
+      t = Math.max(0.18, t);
       for (let k = 0; k < 7; k++) {
         const d2 = effDist * t;
         _camDesired.copy(pivot).addScaledVector(dir, -d2);
@@ -154,7 +199,11 @@ class CameraRig {
         if (!inside) break;
         t *= 0.7;
       }
-      desired.copy(pivot).addScaledVector(dir, -(effDist * t));
+      /* 들어갈 때는 빠르게, 빠질 때는 천천히 → 벽 앞에서 튀지 않는다 */
+      const kk = t < this._tSm ? 26 : 5;
+      this._tSm += (t - this._tSm) * Math.min(1, kk * dt);
+      desired.copy(pivot).addScaledVector(dir, -(effDist * this._tSm));
+      desired.x += rx * this.shoulder * this._tSm; desired.z += rz * this.shoulder * this._tSm;
     }
 
     // shake
@@ -189,6 +238,71 @@ const _tmpPivot = new THREE.Vector3();
 const _camDesired = new THREE.Vector3();
 function pivolFix(pivot, dir, d, out) {
   return _tmpPivot.copy(pivot).addScaledVector(dir, -d);
+}
+
+/* ── 1인칭 뷰모델 (검) ────────────────────────────────────────────── */
+class ViewModel {
+  constructor(game) {
+    this.game = game;
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0xd2d8e2, metalness: 0.92, roughness: 0.22 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0x9a7f46, metalness: 0.85, roughness: 0.38 });
+    const leather = new THREE.MeshStandardMaterial({ color: 0x241d16, roughness: 0.92 });
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.012, 0.92), steel);
+    blade.position.set(0, 0, -0.52);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.016, 0.92), steel);
+    edge.position.set(0, 0, -0.52);
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.026, 0.035), gold);
+    guard.position.set(0, 0, -0.05);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.023, 0.19, 8), leather);
+    grip.rotation.x = Math.PI / 2; grip.position.set(0, 0, 0.06);
+    for (const m of [blade, edge, guard, grip]) { m.castShadow = false; m.receiveShadow = false; m.frustumCulled = false; }
+    g.add(blade, edge, guard, grip);
+    this.basePos = new THREE.Vector3(0.30, -0.26, -0.55);
+    this.baseRot = new THREE.Euler(-0.10, 0.16, -0.30);
+    g.position.copy(this.basePos);
+    g.rotation.copy(this.baseRot);
+    g.visible = false;
+    this.group = g;
+    this.camera = game.camera;
+    this.camera.add(g);
+    this.t = 0;
+  }
+
+  update(dt, player) {
+    const on = !!this.game.fpv;
+    this.group.visible = on;
+    if (!on) return;
+    const t = (this.t += dt);
+    let rx = this.baseRot.x, ry = this.baseRot.y, rz = this.baseRot.z;
+    let px = 0, py = 0, pz = 0;
+    if (player.state === 'attack') {
+      const k = Math.min(1, player.stateT / Math.max(0.22, player.attackDur || 0.6));
+      const sw = Math.sin(Math.min(1, k * 1.1) * Math.PI);
+      rx = this.baseRot.x - sw * 1.5;
+      rz = this.baseRot.z + sw * 1.1;
+      py = -sw * 0.10;
+    } else if (player.state === 'guard') {
+      rx = this.baseRot.x + 0.30; ry = this.baseRot.y + 0.45; pz = 0.10; py = 0.06;
+    } else if (player.state === 'roll') {
+      rx = this.baseRot.x - 0.9; py = -0.22; pz = 0.15;
+    } else if (player.state === 'plunge') {
+      rx = this.baseRot.x - 1.7;
+    } else if (player.sprinting) {
+      const s = Math.sin(t * 9.0);
+      px = s * 0.012; py = Math.abs(Math.cos(t * 9.0)) * 0.014;
+      rz = this.baseRot.z + s * 0.05;
+    } else {
+      py = Math.sin(t * 1.7) * 0.006;
+    }
+    const k = Math.min(1, 16 * dt);
+    this.group.rotation.x += (rx - this.group.rotation.x) * k;
+    this.group.rotation.y += (ry - this.group.rotation.y) * k;
+    this.group.rotation.z += (rz - this.group.rotation.z) * k;
+    this.group.position.x += (this.basePos.x + px - this.group.position.x) * k;
+    this.group.position.y += (this.basePos.y + py - this.group.position.y) * k;
+    this.group.position.z += (this.basePos.z + pz - this.group.position.z) * k;
+  }
 }
 
 /* ── Game ────────────────────────────────────────────────────────── */
@@ -234,7 +348,7 @@ class Game {
       // QA/스크린샷용 (?cap=1): 캡처 시 드로잉 버퍼를 유지한다
       preserveDrawingBuffer: /[?&]cap=1/.test(location.search)
     });
-    const dprCap = this.lowSpec ? 1.0 : (this.isMobile ? 1.25 : 1.5);
+    const dprCap = this.lowSpec ? 1.0 : (this.isMobile ? 1.75 : 1.75);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.setSize(innerWidth, innerHeight, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -284,8 +398,11 @@ class Game {
     this.vfx = new VFX(scene);
     this.assets = new Assets();
     this.cameraRig = new CameraRig(camera, null);
+    scene.add(camera);
     this.input = new Input(canvas, this);
     this.player = new Player(this);
+    this.fpv = false;
+    this.viewModel = new ViewModel(this);
     this._bindUI();
 
     // world
@@ -594,13 +711,13 @@ class Game {
     const W = this.world;
     const defs = [
       /* 늪지 마을 (region02, offset z+120) */
-      { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', kind: 'mob', hp: 145, speed: 2.6, dmg: 24, scale: 1.0, runes: 120, x: 12, z: 116, yaw: 0.6, ry: 2.6 },
-      { file: 'ArmoredKnightIncense_rigged.glb', name: '향로 기사', kind: 'mob', hp: 165, speed: 2.0, dmg: 26, scale: 1.0, runes: 95, x: -13, z: 110, yaw: 2.2, ry: 2.6 },
-      { file: 'ArmoredBearWarrior_rigged.glb', name: '갑주 곰', kind: 'mob', hp: 250, speed: 1.62, dmg: 34, scale: 1.15, runes: 150, x: 26, z: 96, yaw: 3.6, ry: 2.6 },
+      { file: 'Maria_mx.glb', name: '그림자 검객', kind: 'mob', hp: 145, speed: 2.6, dmg: 24, scale: 1.0, height: 1.85, runes: 120, x: 12, z: 116, yaw: 0.6, ry: 2.6, tint: 0x8898bb },
+      { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', kind: 'mob', hp: 165, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 95, x: -13, z: 110, yaw: 2.2, ry: 2.6 },
+      { file: 'Warrok_mx.glb', name: '갑주 투사', kind: 'mob', hp: 250, speed: 1.62, dmg: 34, scale: 1.15, height: 2.65, runes: 150, x: 26, z: 96, yaw: 3.6, ry: 2.6 },
       /* 성채 (region01) */
-      { file: 'ArmoredKnightIncense_rigged.glb', name: '향로 기사', kind: 'mob', hp: 170, speed: 2.0, dmg: 26, scale: 1.0, runes: 100, x: -15, z: 4, yaw: 1.2, ry: 7.6 },
-      { file: 'IceWarrior_rigged.glb', name: '서리 전사', kind: 'mob', hp: 200, speed: 1.78, dmg: 30, scale: 1.03, runes: 120, x: 15, z: -10, yaw: 4.2, ry: 7.6 },
-      { file: 'NineTailedFoxSamurai_rigged.glb', name: '아홉 꼬리 검객', kind: 'mob', hp: 150, speed: 2.55, dmg: 25, scale: 1.0, runes: 120, x: 6, z: 16, yaw: 2.9, ry: 7.6 }
+      { file: 'Skeletonzombie_mx.glb', name: '성채의 망령 기사', kind: 'mob', hp: 170, speed: 2.0, dmg: 26, scale: 1.0, height: 2.05, runes: 100, x: -15, z: 4, yaw: 1.2, ry: 7.6 },
+      { file: 'Vampire_mx.glb', name: '서리 흡혈귀', kind: 'mob', hp: 200, speed: 1.78, dmg: 30, scale: 1.03, height: 1.95, runes: 120, x: 15, z: -10, yaw: 4.2, ry: 7.6 },
+      { file: 'Maria_mx.glb', name: '그림자 검객', kind: 'mob', hp: 150, speed: 2.55, dmg: 25, scale: 1.0, height: 1.85, runes: 120, x: 6, z: 16, yaw: 2.9, ry: 7.6, tint: 0x8898bb }
     ];
 
     // 중간보스: 성문의 수문장 (midboss_optimized — 방패 8클립)
@@ -618,7 +735,7 @@ class Game {
     const bp = W.arenaBoss ? W.arenaBoss.center.clone() : new THREE.Vector3(0, 0, 0);
     bp.y = W.top(bp.x, bp.z);
     const boss = new Enemy(this, {
-      file: 'CrystalDemon_rigged.glb', name: '수정 성채의 악마 · 아르곤', kind: 'boss',
+      file: 'Demon_mx.glb', name: '수정 성채의 악마 · 아르곤', kind: 'boss',
       hp: 1080, speed: 2.15, dmg: 44, scale: 1.95, runes: 2400,
       pos: bp, yaw: 0
     });
@@ -686,8 +803,8 @@ class Game {
       : new THREE.Vector3(0, 9.05, -136);
     center.y = this.world.ground(center.x, center.z, center.y + 1.5);
     const boss = new Enemy(this, {
-      file: 'ObsidianDemon_rigged.glb', name: '무너진 왕좌의 주인 · 오르반', kind: 'boss',
-      hp: 1500, speed: 2.3, dmg: 52, kindScale: 2, runes: 5000, pos: center, yaw: Math.PI
+      file: 'Paladin_mx.glb', name: '무너진 왕좌의 주인 · 오르반', kind: 'boss',
+      hp: 1500, speed: 2.3, dmg: 52, scale: 3.1, runes: 5000, pos: center, yaw: Math.PI, tint: 0x8a7f96
     });
     this.finalBoss = boss;
     this.enemies.push(boss);
@@ -1373,8 +1490,10 @@ class Game {
       if (input.press.weapon3) this.equipWeapon('twin');
     }
 
+    if (!cine && input.press.fpv) this.toggleFPV();
     p.lockTarget = this.lockTarget;
-    p.update(dt, pin, this.cameraRig.yaw);
+    p.update(dt, pin, this.cameraRig.yaw, this.camera);
+    if (this.viewModel) this.viewModel.update(dt, p);
     input.clearPress();
 
     if (this.lockTarget && (!this.lockTarget.alive || !this.lockTarget.model)) this.lockTarget = null;
@@ -1546,11 +1665,19 @@ class Game {
     this.camera.fov = (w / h < 1) ? 70 : 62;
     this.cameraRig.baseFov = this.camera.fov;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, this.lowSpec ? 1.0 : 1.75));
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     if (this.bloom) this.bloom.resolution.set(w * 0.6, h * 0.6);
     this.checkOrientation();
+  }
+
+  toggleFPV() {
+    this.fpv = !this.fpv;
+    this.cameraRig.setFPV(this.fpv);
+    this.player.setFPV(this.fpv);
+    if (this.viewModel) this.viewModel.group.visible = this.fpv;
+    this.ui.toast(this.fpv ? '1인칭 시점 · T 로 전환' : '3인칭 시점 · T 로 전환', 1200);
   }
 
   _kerb() { /* noop */ }

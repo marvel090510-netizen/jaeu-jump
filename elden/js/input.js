@@ -7,7 +7,10 @@ export class Input {
     this.game = game;
     this.keys = {};
     this.move = { x: 0, y: 0 };
-    this.press = { light: false, heavy: false, roll: false, jump: false, flask: false, lock: false, parry: false, ash: false, grace: false, inventory: false, mute: false, help: false, weapon1: false, weapon2: false, weapon3: false };
+    this.press = { light: false, heavy: false, roll: false, jump: false, flask: false, lock: false, parry: false, ash: false, grace: false, inventory: false, mute: false, help: false, weapon1: false, weapon2: false, weapon3: false, fpv: false };
+    this.sprintHold = false;      // 구르기 버튼 길게 = 달리기
+    this.rollHeld = false;
+    this.stickMag = 0;
     this.hold = { guard: false };
     this.cam = { dx: 0, dy: 0, wheel: 0 };
     this.sprint = false;
@@ -37,6 +40,7 @@ export class Input {
       if (k === 'KeyG') this.press.grace = true;
       if (k === 'KeyC') this.hold.guard = true;
       if (k === 'KeyI') { if (this.game.state === 'menu') this.game.closePanels(); else this.press.inventory = true; }
+      if (k === 'KeyT') this.press.fpv = true;
       if (k === 'KeyM') this.press.mute = true;
       if (k === 'KeyH') this.press.help = true;
       if (k === 'Digit1') this.press.weapon1 = true;
@@ -100,7 +104,7 @@ export class Input {
     const stickZone = document.getElementById('stick-zone');
     const stickBase = document.getElementById('stick-base');
     const stickKnob = document.getElementById('stick-knob');
-    const DEADZONE = 0.12;
+    const DEADZONE = 0.08;
     const STICK_SIZE = 118;
 
     if (stickZone && stickBase && stickKnob) {
@@ -128,6 +132,7 @@ export class Input {
       const reset = () => {
         this.stick.active = false;
         this.stick.x = 0; this.stick.y = 0;
+        this.stickMag = 0;
         stickBase.classList.remove('active');
         stickKnob.style.transform = 'translate(0,0)';
         stickBase.style.left = '';
@@ -162,6 +167,7 @@ export class Input {
         const out = cl <= DEADZONE ? 0 : Math.min(1, (cl - DEADZONE) / (1 - DEADZONE));
         this.stick.x = ux * out;
         this.stick.y = uy * out;
+        this.stickMag = cl;
         e.preventDefault();
       };
 
@@ -184,15 +190,15 @@ export class Input {
     c.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse') return;
       if (this.camTouchId !== null) return;
-      if (e.clientX < window.innerWidth * 0.42) return;
+      if (e.clientX < window.innerWidth * 0.40) return;
       this.camTouchId = e.pointerId;
       this._camLast = { x: e.clientX, y: e.clientY };
       try { c.setPointerCapture(e.pointerId); } catch (err) { /* 무시 */ }
     }, { passive: true });
     c.addEventListener('pointermove', e => {
       if (e.pointerId !== this.camTouchId) return;
-      this.cam.dx += (e.clientX - this._camLast.x) * 1.35;
-      this.cam.dy += (e.clientY - this._camLast.y) * 1.35;
+      this.cam.dx += (e.clientX - this._camLast.x) * 2.05;
+      this.cam.dy += (e.clientY - this._camLast.y) * 2.05;
       this._camLast.x = e.clientX; this._camLast.y = e.clientY;
       e.preventDefault();
     }, { passive: false });
@@ -236,7 +242,15 @@ export class Input {
     switch (act) {
       case 'light': if (down) this.press.light = true; break;
       case 'heavy': if (down) this.press.heavy = true; break;
-      case 'roll': if (down) this.press.roll = true; break;
+      case 'roll':
+        if (down) { this.rollHeld = true; this._rollDown = performance.now(); }
+        else {
+          const held = performance.now() - (this._rollDown || 0);
+          this.rollHeld = false; this.sprintHold = false;
+          /* 짧게 탭 = 구르기, 길게 누름 = 달리기 */
+          if (held < 240) this.press.roll = true;
+        }
+        break;
       case 'jump': if (down) this.press.jump = true; break;
       case 'flask': if (down) this.press.flask = true; break;
       case 'lock': if (down) this.press.lock = true; break;
@@ -245,6 +259,7 @@ export class Input {
       case 'grace': if (down) this.press.grace = true; break;
       case 'bag': if (down) this.press.inventory = true; break;
       case 'mute': if (down) this.press.mute = true; break;
+      case 'view': if (down) this.press.fpv = true; break;
       case 'help': if (down) this.press.help = true; break;
       case 'guard': this.hold.guard = down; break;
     }
@@ -259,7 +274,8 @@ export class Input {
     if (this.keys['KeyD'] || this.keys['ArrowRight']) mx += 1;
     if (this.stick.active && !mx && !my) { mx = this.stick.x; my = -this.stick.y; }
     this.move.x = mx; this.move.y = my;
-    this.sprintKey = this.keys['ShiftLeft'] || this.keys['ShiftRight'];
+    if (this.rollHeld && performance.now() - (this._rollDown || 0) > 250) this.sprintHold = true;
+    this.sprintKey = this.keys['ShiftLeft'] || this.keys['ShiftRight'] || this.sprintHold || this.stickMag > 0.88;
     return this.move;
   }
 
@@ -273,6 +289,7 @@ export class Input {
     const p = this.press;
     p.light = p.heavy = p.roll = p.flask = p.lock = p.parry = p.ash = p.grace = false;
     p.inventory = p.mute = p.help = p.jump = p.weapon1 = p.weapon2 = p.weapon3 = false;
+    p.fpv = false;
   }
 
   togglePauseGame() { this.game.togglePause(); }
