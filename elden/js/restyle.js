@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 
 const TEX_BASE = '../rpg-assets/rigged-3d/';
-const TEX_VER = '?v=3';   // 재조색 텍스처를 갈 때마다 올려 캐시를 피한다
+const TEX_VER = '?v=4';   // 재조색 텍스처를 갈 때마다 올려 캐시를 피한다
 
 /* 보스별 재질/조명 톤 */
 export const BOSS_STYLE = {

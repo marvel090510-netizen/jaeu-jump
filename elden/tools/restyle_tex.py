@@ -139,6 +139,8 @@ def main():
         name, blob = imgs[0]
         raw = Image.open(__import__('io').BytesIO(blob))
         out = grade(raw, palette, light_curve=curve, sat_scale=sat_scale, sand_glint=glint, ember_cap=cap)
+        # GPU 메모리를 아끼려 1024² 로 내려 저장한다(재질은 노이즈 아틀라스라 육안 차이가 거의 없다)
+        out = out.resize((1024, 1024), Image.LANCZOS)
         dst = os.path.join(OUT_DIR, key + '_albedo_ash.webp')
         out.save(dst, 'WEBP', quality=88, method=4)
         out.resize((512, 512)).save('/workspace/tmp/prev_' + key + '_ash_512.png')
